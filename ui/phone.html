@@ -85,7 +85,7 @@
       <div id="hint"></div>
     </div>
     <div class="row">
-      <div class="seg"><button id="mMouse" class="on">MOUSE</button><button id="mScene">3D HOLOGRAM</button></div>
+      <div class="seg"><button id="mMouse" class="on">MOUSE</button><button id="mScene">3D / LAB</button></div>
       <button class="btn ghost" id="flip" style="flex:0 0 64px">⟲</button>
     </div>
   </section>
@@ -132,8 +132,8 @@ $("auto").onclick = () => { if (autoTimer) { clearInterval(autoTimer); autoTimer
 
 // ---------------------------------------------------------------- hands
 const HINTS = {
-  mouse: "<b>Move your hand</b> = move the PC mouse · <b>pinch thumb + index</b> = hold left button (grab, drag, rotate 3D models) · <b>pinch thumb + middle</b> = right button · take the hand away = let go.",
-  scene: "<b>Pinch</b> an object to grab it, move and <b>turn your hand</b> to rotate it · <b>pinch with both hands</b> and pull apart = make it bigger · open hand = release. Look at the PC window.",
+  mouse: "<b>Move your palm</b> = move the mouse · <b>quick pinch</b> thumb + index = click (two = double click) · <b>hold the pinch</b> = drag / rotate 3D models · thumb + <b>middle</b> = right click · <b>index + middle up</b>, move up/down = scroll.",
+  scene: "For <b>⬡ 3D</b> and <b>⚗ LAB</b> on the PC. <b>Pinch</b> = grab (an object, or a substance from the shelf) · move it · open fingers = drop (into the flask) · 3D: turn your hand = rotate, both hands = resize.",
 };
 const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 function setMode(m) { mode = m; $("mMouse").classList.toggle("on", m === "mouse"); $("mScene").classList.toggle("on", m === "scene"); $("hint").innerHTML = HINTS[m]; }

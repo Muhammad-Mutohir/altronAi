@@ -148,3 +148,14 @@ GAMES: Ultron now plays with fast key combos (game_actions), keeps
 movement keys held while he thinks and turns the camera in 3D games.
 A red frame shows while he controls the mouse/keyboard. Stop him any
 time: move the mouse into the TOP-LEFT corner of the screen.
+
+CHEMISTRY LAB ("⚗ LAB"): pick substances from the shelf (click, drag,
+or pinch with your hand through the phone: HANDS -> 3D / LAB), drop
+them into the flask, use 🔥 HEAT and ⚡ SPARK. 29 textbook reactions:
+fizzing, fire, colour changes, precipitates, foam and explosions; the
+products can react further. "✨ ASK ULTRON" explains the reaction.
+
+HAND MOUSE (phone HANDS -> MOUSE): the cursor follows your palm and
+stays still while you pinch. Quick pinch = click, two = double click,
+hold = drag, thumb + middle = right click, index + middle finger up
+and move up/down = scroll.

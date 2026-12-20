@@ -204,6 +204,8 @@ $("linkClose").onclick = () => { $("link").classList.add("hidden"); clearInterva
 $("linkNew").onclick = async () => { await api.link_new_code(); fillLink(); };
 $("linkHolo").onclick = () => { $("linkClose").onclick(); ultronHolo.show(); };
 $("btnHolo").onclick = async () => { await api.link_info(); ultronHolo.show(); };
+$("btnLab").onclick = async () => { if (api && api.link_info) api.link_info(); ultronLab.show(); };
+window.ultronAsk = (q) => { input.value = q; send(); };
 $("holoClose").onclick = () => ultronHolo.hide();
 $("holoAdd").onclick = () => ultronHolo.add();
 $("holoReset").onclick = () => ultronHolo.reset();

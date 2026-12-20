@@ -58,6 +58,7 @@
       <button class="icon" id="btnNew" title="New conversation">＋ NEW</button>
       <button class="icon" id="btnLink" title="Connect your iPhone / Android (chat, screen, camera hand control)">📱 LINK</button>
       <button class="icon" id="btnHolo" title="3D hologram you move with your hand">⬡ 3D</button>
+      <button class="icon" id="btnLab" title="Chemistry lab: mix substances, heat, spark, explode">⚗ LAB</button>
       <button class="icon" id="btnProjects" title="Open the Ultron Projects folder">▤ PROJECTS</button>
       <button class="icon" id="btnSettings" title="Settings and API key">⚙ SETTINGS</button>
     </div>
@@ -243,11 +244,14 @@
   <div id="holoMsg" class="holo-msg"></div>
 </div>
 
+<div class="lab hidden" id="lab"><canvas id="labCanvas"></canvas></div>
+
 <div class="ctl-frame" id="ctlFrame"><span>ULTRON HAS CONTROL · move the mouse to the TOP-LEFT corner to stop</span></div>
 
 <script src="fx.js"></script>
 <script src="app.js"></script>
 <script src="protect.js"></script>
 <script src="holo.js"></script>
+<script src="lab.js"></script>
 </body>
 </html>

@@ -326,3 +326,8 @@ textarea { flex: 1; resize: none; background: transparent; color: var(--text); b
                   font: 700 10.5px var(--font); letter-spacing: .18em; }
 body.controlling .ctl-frame { opacity: 1; }
 @keyframes ctlpulse { 50% { box-shadow: inset 0 0 18px rgba(var(--accent), .2); } }
+
+/* ---------------------------------------------------------------- chemistry lab */
+.lab { position: fixed; inset: 0; z-index: 61; background: #05060a; }
+.lab.hidden { display: none; }
+#labCanvas { display: block; cursor: crosshair; touch-action: none; }

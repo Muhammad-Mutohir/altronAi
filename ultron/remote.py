@@ -62,41 +62,109 @@ def _dist(a, b) -> float:
     return math.dist(a[:3] if len(a) > 2 else a, b[:3] if len(b) > 2 else b)
 
 
+class OneEuro:
+    """One Euro filter: very smooth when the hand is still, fast when it moves (no lag, no shake)."""
+
+    def __init__(self, min_cutoff: float = 1.2, beta: float = 0.02, d_cutoff: float = 1.0):
+        self.min_cutoff, self.beta, self.d_cutoff = min_cutoff, beta, d_cutoff
+        self.x = self.dx = None
+        self.t = 0.0
+
+    @staticmethod
+    def _alpha(cutoff: float, dt: float) -> float:
+        tau = 1.0 / (2 * math.pi * cutoff)
+        return 1.0 / (1.0 + tau / dt)
+
+    def __call__(self, x: float, t: float) -> float:
+        if self.x is None:
+            self.x, self.dx, self.t = x, 0.0, t
+            return x
+        dt = max(1e-3, t - self.t)
+        self.t = t
+        dx = (x - self.x) / dt
+        self.dx += self._alpha(self.d_cutoff, dt) * (dx - self.dx)
+        cutoff = self.min_cutoff + self.beta * abs(self.dx)
+        self.x += self._alpha(cutoff, dt) * (x - self.x)
+        return self.x
+
+
+def _extended(lm, tip: int, pip: int) -> bool:
+    """A finger is straight when its tip is farther from the wrist than its middle joint."""
+    return _dist(lm[tip], lm[0]) > _dist(lm[pip], lm[0]) * 1.12
+
+
 class HandMouse:
-    """Hand -> PC mouse. Cursor = point between thumb and index tip.
-    Pinch thumb+index = hold LEFT button (grab, drag, rotate in 3D apps).
-    Pinch thumb+middle = hold RIGHT button. Hand lost for 0.4 s = let go."""
+    """Hand -> PC mouse.
+    * Cursor follows the PALM (not the fingertips), so pinching does not move it.
+    * Pinch thumb+index = left button (quick pinch = click, two quick = double click, hold = drag).
+    * Pinch thumb+middle = right button.
+    * Index + middle finger up (others folded), move up/down = scroll.
+    * The cursor freezes for a moment when a pinch starts, so clicks land where you aimed.
+    * Hand lost for 0.4 s = everything is let go."""
+
+    FREEZE = 0.18
 
     def __init__(self):
+        self.fx, self.fy = OneEuro(), OneEuro()
         self.x = self.y = None
         self.left = self.right = False
         self.seen = 0.0
+        self.frozen_until = 0.0
+        self.down_frames = {"left": 0, "right": 0}
+        self.scroll_y = None
+        self.gesture = "move"
 
     def update(self, lm: list):
         from . import control
+        now = time.time()
         try:
             size = _dist(lm[0], lm[9]) or 1e-3
             pin_i = _dist(lm[4], lm[8]) / size
             pin_m = _dist(lm[4], lm[12]) / size
-            px, py = (lm[4][0] + lm[8][0]) / 2, (lm[4][1] + lm[8][1]) / 2
-            tx = max(0.0, min(1.0, (px - 0.15) / 0.7)) * 1000
-            ty = max(0.0, min(1.0, (py - 0.15) / 0.7)) * 1000
-            if self.x is None:
-                self.x, self.y = tx, ty
-            a = 0.45 if (self.left or self.right) else 0.35  # smoothing against shaking
-            self.x += (tx - self.x) * a
-            self.y += (ty - self.y) * a
+            # palm centre: stays put while the fingers pinch
+            px = sum(lm[k][0] for k in (0, 5, 9, 13, 17)) / 5
+            py = sum(lm[k][1] for k in (0, 5, 9, 13, 17)) / 5
+            tx = max(0.0, min(1.0, (px - 0.2) / 0.6)) * 1000
+            ty = max(0.0, min(1.0, (py - 0.2) / 0.6)) * 1000
+            sx, sy = self.fx(tx, now), self.fy(ty, now)
             control.check_stop()
-            control._send(control._abs(self.x, self.y))
-            if not self.left and not self.right and pin_i < 0.33:
-                control.button_down("left"); self.left = True
-            elif self.left and pin_i > 0.5:
-                control.button_up("left"); self.left = False
-            if not self.left and not self.right and pin_m < 0.33:
-                control.button_down("right"); self.right = True
-            elif self.right and pin_m > 0.5:
-                control.button_up("right"); self.right = False
-            self.seen = time.time()
+
+            two_up = (_extended(lm, 8, 6) and _extended(lm, 12, 10)
+                      and not _extended(lm, 16, 14) and not _extended(lm, 20, 18) and pin_i > 0.45)
+            if two_up and not (self.left or self.right):
+                self.gesture = "scroll"
+                if self.scroll_y is not None:
+                    notches = int((self.scroll_y - py) * 40)
+                    if notches:
+                        control._send(control._mouse(control.WHEEL, data=notches * 120))
+                        self.scroll_y = py
+                else:
+                    self.scroll_y = py
+                self.seen = now
+                return
+            self.scroll_y = None
+
+            for button, pin in (("left", pin_i), ("right", pin_m)):
+                held = getattr(self, button)
+                other = self.right if button == "left" else self.left
+                if not held and not other:
+                    self.down_frames[button] = self.down_frames[button] + 1 if pin < 0.30 else 0
+                    if self.down_frames[button] >= 2:          # 2 frames in a row: not a flicker
+                        self.frozen_until = now + self.FREEZE
+                        control._send(control._abs(self.x if self.x is not None else sx,
+                                                   self.y if self.y is not None else sy))
+                        control.button_down(button)
+                        setattr(self, button, True)
+                elif held and pin > 0.48:
+                    control.button_up(button)
+                    setattr(self, button, False)
+                    self.down_frames[button] = 0
+                    self.frozen_until = now + 0.08               # release where you clicked
+            self.gesture = "drag" if (self.left or self.right) else "move"
+            if now >= self.frozen_until:
+                self.x, self.y = sx, sy
+                control._send(control._abs(sx, sy))
+            self.seen = now
         except control.Stopped:
             self.release()
 
@@ -107,7 +175,10 @@ class HandMouse:
         if self.right:
             control.button_up("right")
         self.left = self.right = False
+        self.down_frames = {"left": 0, "right": 0}
+        self.scroll_y = None
         self.x = self.y = None
+        self.fx, self.fy = OneEuro(), OneEuro()
 
 
 class Remote:
