@@ -290,6 +290,11 @@ $("btnSave").onclick = async () => {
   if (!hadKey && state.has_key) add("sys", "SYSTEM", "Key saved. Ultron is ready. Say hello.");
   updateBrainLabel();
 };
+$("btnUninstall").onclick = async () => {
+  if (!confirm("Remove ULTRON completely from this PC?\n\nThe program, its packages, voices, settings, keys, memory and autostart will be deleted (and Python, if Ultron installed it).\n\nПолностью удалить ULTRON с компьютера?")) return;
+  const r = await api.uninstall();
+  if (!r.ok) $("settingsErr").textContent = r.error;
+};
 $("btnTestVoice").onclick = async () => {
   const r = await api.save_settings({ ...collect(), api_key: "", gemini_key: "", telegram_token: "" });
   if (r.ok) state = r.state;

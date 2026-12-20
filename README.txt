@@ -99,3 +99,17 @@ TURN THE PC ON FROM THE PHONE (Wake-on-LAN, needs a one-time setup)
   4. Phone app "Wake On Lan" (free), on the SAME Wi-Fi as the PC.
      The app asks for your PC's MAC address: in PowerShell run  getmac  (the Ethernet line).
   From outside the home it works only if your router supports Wake-on-LAN in its app.
+
+INSTALL ON ANOTHER PC
+  Download the project (GitHub: Code -> Download ZIP), unzip it, double-click
+  Start-Ultron.bat. The first start installs everything by itself (5-15 min, needs
+  internet): Python 3.12, Microsoft Visual C++ runtime and WebView2 if they are
+  missing, Ultron's packages, voices and speech model. Windows may ask once for
+  permission (Visual C++ runtime): click Yes.
+
+UNINSTALL
+  SETTINGS -> UNINSTALL, or double-click Uninstall-Ultron.bat.
+  It stops Ultron and deletes everything it put on the PC: the Ultron folder (packages,
+  voices, models, settings, keys, memory), autostart, temp files, and Python if Ultron
+  installed it. Python that was there before, WebView2 and Visual C++ runtime stay,
+  because other programs use them.

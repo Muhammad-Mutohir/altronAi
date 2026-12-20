@@ -400,6 +400,17 @@ class Api:
                          "telegram": "https://t.me/BotFather"}.get(which, "https://console.anthropic.com/settings/keys"))
         return True
 
+    def uninstall(self):
+        """Start Uninstall-Ultron.bat in its own window, then close Ultron."""
+        import subprocess
+        bat = APP_DIR / "Uninstall-Ultron.bat"
+        if not bat.exists():
+            return {"ok": False, "error": "Uninstall-Ultron.bat is missing."}
+        subprocess.Popen(["cmd.exe", "/c", str(bat), "/yes"], cwd=str(APP_DIR),
+                         creationflags=subprocess.CREATE_NEW_CONSOLE)
+        threading.Timer(0.5, lambda: self._ui._window.destroy()).start()
+        return {"ok": True}
+
     def open_bot(self, name: str):
         import re
         import webbrowser

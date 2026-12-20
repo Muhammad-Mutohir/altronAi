@@ -32,6 +32,7 @@ DEFAULT_VOICE = "en-US-ChristopherNeural"
 RUSSIAN_VOICE = "ru-RU-DmitryNeural"
 WAKE_PROMPT = "Ultron. Ультрон. Альтрон."
 TMP = Path(tempfile.gettempdir()) / "ultron_voice"
+MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 TMP.mkdir(exist_ok=True)
 
 
@@ -318,7 +319,9 @@ class Ears:
         with self._model_lock:
             if self._model is None:
                 from faster_whisper import WhisperModel
-                self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+                # Model files live inside the Ultron folder, so uninstalling removes them too.
+                self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8",
+                                           download_root=str(MODELS_DIR))
         return self._model
 
     @property
