@@ -400,6 +400,23 @@ class Api:
                          "telegram": "https://t.me/BotFather"}.get(which, "https://console.anthropic.com/settings/keys"))
         return True
 
+    def telemetry(self):
+        """Live numbers for the HUD: CPU %, memory %, free disk, uptime."""
+        import ctypes
+        import shutil
+        from ultron.phone import _cpu_times, memory_load
+        now = _cpu_times()
+        prev = getattr(self, "_cpu_prev", now)
+        self._cpu_prev = now
+        busy = 0 if now[1] == prev[1] else 1 - (now[0] - prev[0]) / (now[1] - prev[1])
+        du = shutil.disk_usage("C:\\")
+        ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+        up = ctypes.windll.kernel32.GetTickCount64() // 1000
+        return {"cpu": round(max(0, min(1, busy)) * 100), "ram": memory_load(),
+                "disk": round(du.used / du.total * 100), "disk_free": round(du.free / 1024 ** 3, 1),
+                "uptime": f"{up // 3600}h {up % 3600 // 60:02d}m",
+                "phone": self._phone.state == "linked", "listening": self._listener.running}
+
     def uninstall(self):
         """Start Uninstall-Ultron.bat in its own window, then close Ultron."""
         import subprocess
