@@ -1,0 +1,15 @@
+# secrets and personal data - never upload
+.env
+settings.json
+memory.json
+reminders.json
+inbox/
+ultron.log
+
+# big or generated files (setup.bat recreates them)
+.venv/
+voices/
+__pycache__/
+*.pyc
+*.wav
+*.mp3

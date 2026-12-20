@@ -1,0 +1,14 @@
+anthropic>=2.21
+python-dotenv
+pywebview>=6.0
+edge-tts>=7.0
+faster-whisper>=1.2
+sounddevice
+soundfile
+numpy
+send2trash
+pyttsx3
+google-genai
+pillow
+piper-tts
+requests

@@ -1,0 +1,453 @@
+"""ULTRON desktop assistant - window + bridge between the UI and the brain."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import webview
+from dotenv import load_dotenv
+
+APP_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(APP_DIR))
+
+# Started with pythonw (no console): keep errors in ultron.log for troubleshooting.
+if sys.stdout is None or sys.stderr is None:
+    _log = open(APP_DIR / "ultron.log", "w", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stderr = _log
+
+from ultron import attachments, tools  # noqa: E402
+from ultron.brain import Brain  # noqa: E402
+from ultron.gemini_brain import GeminiBrain  # noqa: E402
+from ultron.listener import AlwaysListener  # noqa: E402
+from ultron.phone import PhoneLink, watch_health  # noqa: E402
+from ultron.voice import DEFAULT_VOICE, VOICES, Ears, Voice  # noqa: E402
+
+ENV_FILE = APP_DIR / ".env"
+SETTINGS_FILE = APP_DIR / "settings.json"
+DEFAULTS = {"provider": "gemini", "voice": DEFAULT_VOICE, "robot": 0.55, "depth": 22, "always_listen": False, "speak": True, "effort": "low", "language": "en", "voice_engine": "offline", "telegram_chat": 0, "confirm": "always"}
+
+load_dotenv(ENV_FILE, override=True)
+STARTUP_FILE = Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup/Ultron.cmd"
+
+
+def load_settings() -> dict:
+    s = dict(DEFAULTS)
+    try:
+        s.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    return s
+
+
+def save_key(key: str, name: str = "ANTHROPIC_API_KEY"):
+    lines = []
+    if ENV_FILE.exists():
+        lines = [ln for ln in ENV_FILE.read_text(encoding="utf-8").splitlines()
+                 if not ln.strip().startswith(name)]
+    lines.append(f"{name}={key}")
+    ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.environ[name] = key
+
+
+class UIBridge:
+    """Called from worker threads; pushes updates into the web page."""
+
+    def __init__(self):
+        self._window = None
+        self._pending: dict[str, tuple[threading.Event, list]] = {}
+        self.phone = None          # PhoneLink
+        self.phone_turn = False    # True while answering a message from the phone
+
+    def _js(self, fn: str, *args):
+        if self._window is not None:
+            payload = ",".join(json.dumps(a) for a in args)
+            try:
+                self._window.evaluate_js(f"window.ultron && ultron.{fn}({payload})")
+            except Exception as e:
+                print("UI update failed:", e)
+
+    def thinking(self, on: bool): self._js("setThinking", on)
+    def begin_reply(self): self._js("beginReply")
+    def delta(self, text: str): self._js("delta", text)
+    def tool(self, label: str, detail: str): self._js("toolLine", label, detail)
+    def notice(self, text: str): self._js("notice", text)
+    def error(self, text: str): self._js("error", text)
+    def speaking(self, on: bool): self._js("setSpeaking", on)
+    def status(self, text: str): self._js("status", text)
+
+    def confirm(self, tool_name: str, action: str) -> bool:
+        cid = uuid.uuid4().hex
+        ev, box = threading.Event(), [False]
+        self._pending[cid] = (ev, box)
+        self._js("askConfirm", cid, tool_name, action)
+        from_phone = self.phone_turn and self.phone is not None and self.phone.linked
+        if from_phone:
+            self.phone.ask(cid, tool_name, action)
+        if not ev.wait(600 if from_phone else None):  # nobody answered on the phone: deny
+            box[0] = False
+        self._pending.pop(cid, None)
+        return box[0]
+
+    def answer(self, cid: str, ok: bool):
+        if cid in self._pending:
+            ev, box = self._pending[cid]
+            box[0] = bool(ok)
+            ev.set()
+
+    def deny_all(self):
+        for cid in list(self._pending):
+            self.answer(cid, False)
+
+
+class Api:
+    """Methods callable from JavaScript as window.pywebview.api.<name>()."""
+
+    def __init__(self):
+        self._settings = load_settings()
+        self._ui = UIBridge()
+        self._brains = {"claude": Brain(self._ui, self._settings),
+                        "gemini": GeminiBrain(self._ui, self._settings)}
+        self._voice = Voice(on_state=self._on_speaking)
+        self._ears = Ears("base")
+        self._listener = AlwaysListener(self._ears, self._heard_command, self._heard_wake,
+                                        self._listen_state, lambda: self._settings.get("language") or None)
+        self._wake_pending = False
+        self._ptt = False
+        self._turn_lock = threading.Lock()
+        self._phone = PhoneLink(self._settings, self._save_settings_file, self._phone_message,
+                                self._ui.answer, self.stop)
+        self._ui.phone = self._phone
+        tools.PHONE["send"] = lambda text: self._phone.send("🔴 Ultron: " + text)
+
+    # --- state & settings -------------------------------------------
+    @property
+    def _brain(self):
+        return self._brains.get(self._settings.get("provider"), self._brains["gemini"])
+
+    def get_state(self):
+        has_claude = bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
+        has_gemini = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+        return {
+            "has_claude_key": has_claude,
+            "has_gemini_key": has_gemini,
+            "has_key": has_gemini if self._settings.get("provider") == "gemini" else has_claude,
+            "settings": self._settings,
+            "voices": VOICES,
+            "projects_dir": str(tools.PROJECTS_DIR),
+            "ears_ready": self._ears.ready,
+            "listening": self._listener.running,
+            "has_telegram_token": bool(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()),
+            "phone": {"state": self._phone.state, "code": self._phone.code, "bot": self._phone.bot_name},
+            "autostart": STARTUP_FILE.exists(),
+        }
+
+    def save_settings(self, data: dict):
+        data = dict(data or {})
+        key = (data.pop("api_key", "") or "").strip().strip('"').strip("'")
+        if key:
+            if not key.startswith("sk-ant-"):
+                return {"ok": False, "error": "That does not look like an Anthropic API key (it should start with sk-ant-)."}
+            save_key(key)
+        gkey = (data.pop("gemini_key", "") or "").strip().strip('"').strip("'")
+        if gkey:
+            if len(gkey) < 20 or " " in gkey:
+                return {"ok": False, "error": "That does not look like a Gemini API key. Copy the whole key from aistudio.google.com/apikey."}
+            save_key(gkey, "GEMINI_API_KEY")
+        tkey = (data.pop("telegram_token", "") or "").strip().strip('"').strip("'")
+        if tkey:
+            import re
+            if not re.fullmatch(r"\d{5,12}:[A-Za-z0-9_-]{30,}", tkey):
+                return {"ok": False, "error": "That does not look like a Telegram bot token. Copy the whole token from @BotFather (like 123456789:AAH...)."}
+            if tkey != os.environ.get("TELEGRAM_BOT_TOKEN"):
+                self._settings["telegram_chat"] = 0  # new bot: pair again
+            save_key(tkey, "TELEGRAM_BOT_TOKEN")
+        data.pop("telegram_chat", None)
+        if data.get("provider") and data["provider"] != self._settings.get("provider"):
+            self.stop()
+        for k in DEFAULTS:
+            if k in data:
+                self._settings[k] = data[k]
+        try:
+            self._settings["robot"] = max(0.0, min(1.0, float(self._settings["robot"])))
+            self._settings["depth"] = max(0, min(45, int(self._settings["depth"])))
+        except (TypeError, ValueError):
+            self._settings["robot"], self._settings["depth"] = DEFAULTS["robot"], DEFAULTS["depth"]
+        self._save_settings_file()
+        self._prewarm()
+        return {"ok": True, "state": self.get_state()}
+
+    def _save_settings_file(self):
+        SETTINGS_FILE.write_text(json.dumps(self._settings, indent=2), encoding="utf-8")
+
+    def _prewarm(self):
+        self._voice.engine = self._settings.get("voice_engine", "offline")
+        self._voice.prewarm(["Слушаю.", "Yes?"], self._settings.get("voice", DEFAULT_VOICE),
+                            float(self._settings.get("robot", 0.6)), int(self._settings.get("depth", 22)))
+
+    def _say(self, text: str):
+        self._voice.engine = self._settings.get("voice_engine", "offline")
+        if self._settings.get("speak", True):
+            self._voice.speak(text, self._settings.get("voice", DEFAULT_VOICE),
+                              float(self._settings.get("robot", 0.6)), int(self._settings.get("depth", 22)))
+
+    # --- chat ---------------------------------------------------------
+    def send(self, text: str, files=None):
+        text = (text or "").strip()
+        files = [f for f in (files or []) if isinstance(f, str)]
+        if (not text and not files) or self._brain.busy:
+            return False
+        self._brain.busy = True
+        self._voice.stop()
+        threading.Thread(target=self._turn, args=(text, files), daemon=True).start()
+        return True
+
+    def _turn(self, text: str, files: list[str]):
+        items = attachments.load(files) if files else []
+        self._listener.hold(True)
+        reply = ""
+        try:
+            with self._turn_lock:
+                tools.CONTROL["granted"] = False
+                reply = self._brain.chat(text, items)
+        finally:
+            self._ui._js("endReply")
+            if not (reply and self._settings.get("speak", True)):
+                self._listener.hold(self._ptt)
+        if reply:
+            self._say(reply)
+
+    def _phone_message(self, text: str, files: list[str]) -> str:
+        """A message from the phone: run it like a normal command, answer in text."""
+        if not self._turn_lock.acquire(timeout=2):
+            return "I am busy with another task right now. Try again in a moment, or send /stop."
+        try:
+            tools.CONTROL["granted"] = False
+            self._ui.phone_turn = True
+            self._ui._js("phoneMsg", text, [Path(f).name for f in files])
+            shots = tools.LAST_SCREEN["n"]
+            reply = self._brain.chat("[FROM PHONE] " + text, attachments.load(files) if files else [])
+            if tools.LAST_SCREEN["n"] != shots and tools.LAST_SCREEN["png"]:
+                self._phone.send_photo(tools.LAST_SCREEN["png"])
+            return reply or "Done (no text reply). If something failed, look at the PC window."
+        finally:
+            self._ui.phone_turn = False
+            self._ui._js("endReply")
+            self._turn_lock.release()
+
+    def unlink_phone(self):
+        self._phone.unlink()
+        return self.get_state()
+
+    def set_autostart(self, on: bool):
+        try:
+            if on:
+                exe = APP_DIR / ".venv" / "Scripts" / "pythonw.exe"
+                STARTUP_FILE.write_text(f'@echo off\r\nstart "" "{exe}" "{APP_DIR / "app.py"}"\r\n', encoding="utf-8")
+            elif STARTUP_FILE.exists():
+                STARTUP_FILE.unlink()
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "state": self.get_state()}
+
+    def _alert(self, text: str):
+        self._ui.notice(text)
+        self._phone.send(text)
+
+    def stop(self):
+        self._brain.cancel()
+        self._ui.deny_all()
+        self._voice.stop()
+        return True
+
+    def new_chat(self):
+        self.stop()
+        for b in self._brains.values():
+            b.reset()
+        return True
+
+    def answer_confirm(self, cid: str, ok: bool):
+        self._ui.answer(cid, ok)
+        return True
+
+    # --- files --------------------------------------------------------
+    def pick_files(self):
+        try:
+            paths = self._ui._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True)
+        except Exception as e:
+            print("file dialog error:", e)
+            paths = None
+        return list(paths or [])
+
+    def _on_drop(self, event):
+        try:
+            files = event.get("dataTransfer", {}).get("files", [])
+            paths = [f.get("pywebviewFullPath") for f in files if f.get("pywebviewFullPath")]
+            if paths:
+                self._ui._js("addFiles", paths)
+        except Exception as e:
+            print("drop error:", e)
+
+    # --- voice --------------------------------------------------------
+    def _on_speaking(self, on: bool):
+        self._ui.speaking(on)
+        if on:
+            self._listener.hold(True)
+        else:
+            self._listener.hold(self._ptt or self._brain.busy)
+            if self._wake_pending:
+                self._wake_pending = False
+                self._listener.wake_window()
+
+    def test_voice(self):
+        lang_ru = self._settings.get("language") == "ru"
+        self._say("Системы в сети. Я — Альтрон. Говори, и это будет исполнено." if lang_ru else
+                  "Systems online. I am Ultron. Speak, and it will be done.")
+        return True
+
+    def stop_voice(self):
+        self._voice.stop()
+        return True
+
+    def mic_start(self):
+        self._voice.stop()
+        self._ptt = True
+        self._listener.hold(True)
+        try:
+            self._ears.start()
+            return {"ok": True}
+        except Exception as e:
+            self._ptt = False
+            self._listener.hold(False)
+            return {"ok": False, "error": f"Microphone problem: {e}"}
+
+    def mic_stop(self):
+        try:
+            if not self._ears.ready:
+                self._ui.status("Loading speech recognition (first time can take a minute)...")
+            text = self._ears.stop(self._settings.get("language") or None)
+            self._ui.status("")
+            return {"ok": True, "text": text}
+        except Exception as e:
+            self._ui.status("")
+            return {"ok": False, "error": f"Could not understand audio: {e}"}
+        finally:
+            self._ptt = False
+            self._listener.hold(self._brain.busy)
+
+    # --- always listening (wake word) ---------------------------------
+    def set_listening(self, on: bool):
+        try:
+            if on:
+                self._listener.start()
+            else:
+                self._listener.stop()
+        except Exception as e:
+            self._listener.stop()
+            return {"ok": False, "error": f"Microphone problem: {e}"}
+        self._settings["always_listen"] = bool(on)
+        self._save_settings_file()
+        return {"ok": True}
+
+    def _listen_state(self, state: str):
+        self._ui._js("listenState", state)
+
+    def _heard_wake(self):
+        self._wake_pending = True
+        self._ui._js("wake")
+        ru = self._settings.get("language") == "ru"
+        self._say("Слушаю." if ru else "Yes?")
+        if not self._settings.get("speak", True):
+            self._wake_pending = False
+            self._listener.wake_window()
+
+    def _heard_command(self, text: str):
+        self._ui._js("heard", text)
+
+    # --- reminders ----------------------------------------------------
+    def _reminder_loop(self):
+        from datetime import datetime
+        while True:
+            try:
+                now = datetime.now()
+                items = tools.load_reminders()
+                due = [i for i in items if datetime.strptime(i["due"], "%Y-%m-%d %H:%M:%S") <= now]
+                if due:
+                    tools.save_reminders([i for i in items if i not in due])
+                    for i in due:
+                        self._ui._js("reminder", i["text"])
+                        self._phone.send("⏰ Reminder: " + i["text"])
+                        ru = self._settings.get("language") == "ru"
+                        self._say(("Напоминание: " if ru else "Reminder: ") + i["text"])
+                        try:
+                            self._ui._window.restore()
+                            self._ui._window.show()
+                        except Exception:
+                            pass
+                        time.sleep(6)
+            except Exception as e:
+                print("reminder loop error:", e)
+            time.sleep(10)
+
+    # --- misc ---------------------------------------------------------
+    def open_key_page(self, which: str = "claude"):
+        import webbrowser
+        webbrowser.open({"gemini": "https://aistudio.google.com/apikey",
+                         "telegram": "https://t.me/BotFather"}.get(which, "https://console.anthropic.com/settings/keys"))
+        return True
+
+    def open_bot(self, name: str):
+        import re
+        import webbrowser
+        if re.fullmatch(r"[A-Za-z0-9_]{3,64}", name or ""):
+            webbrowser.open(f"https://t.me/{name}")
+        return True
+
+    def open_projects_folder(self):
+        tools.PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(tools.PROJECTS_DIR))
+        return True
+
+    # --- startup ------------------------------------------------------
+    def _on_loaded(self):
+        try:
+            from webview.dom import DOMEventHandler
+            doc = self._ui._window.dom.document
+            doc.events.dragover += DOMEventHandler(lambda e: None, True, True)
+            doc.events.drop += DOMEventHandler(self._on_drop, True, True)
+        except Exception as e:
+            print("drag-and-drop not available:", e)
+        threading.Thread(target=self._reminder_loop, daemon=True).start()
+        self._phone.start()
+        threading.Thread(target=watch_health, args=(self._alert,), daemon=True).start()
+        self._prewarm()
+        try:
+            self._ui.status("Loading speech recognition...")
+            self._ears.load()
+            self._ui._js("earsReady")
+            if self._settings.get("always_listen"):
+                self.set_listening(True)
+                self._ui._js("listenOn")
+        except Exception as e:
+            print("speech model load failed:", e)
+        finally:
+            self._ui.status("")
+
+
+def main():
+    api = Api()
+    window = webview.create_window(
+        "ULTRON", url=str(APP_DIR / "ui" / "index.html"), js_api=api,
+        width=1180, height=820, min_size=(860, 600), background_color="#050608",
+    )
+    api._ui._window = window
+    window.events.loaded += lambda: threading.Thread(target=api._on_loaded, daemon=True).start()
+    webview.start(debug="--debug" in sys.argv)
+
+
+if __name__ == "__main__":
+    main()
