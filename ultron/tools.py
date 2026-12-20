@@ -594,6 +594,49 @@ def send_phone_message_run(inp: dict) -> str:
     return "Message sent to the user's phone."
 
 
+# ---------------------------------------------------------------- HUB: 3D worlds, panels, themes, timer
+UI = {"js": None}  # set by the app: UIBridge._js(fn, *args) runs window.ultron.fn(...) in the window
+WORLDS = ("solar earth blackhole galaxy warp saturn comet nebula moon dna atom orbitals h2o co2 ch4 nh3 benzene ethanol nacl "
+          "diamond c60 lorenz mobius klein tesseract knots tree menger sierpinski wave mandel sunflower spiro pendulums cradle "
+          "interference magnet doublependulum prism sound fireworks balls tornado swarm matrix city terrain ocean volcano heart "
+          "clock cube3 snow fireflies bridge").split()
+PANELS = ("worlds", "lab", "holo", "jarvis", "focus", "quiz", "briefing", "themes", "gestures", "hub", "sound", "close")
+THEMES = ("ultron", "jarvis", "gold", "toxic", "violet", "cyan", "ice", "pink")
+
+
+def _ui(fn: str, *args) -> bool:
+    if not UI["js"]:
+        return False
+    UI["js"](fn, *args)
+    return True
+
+
+def show_3d_run(inp: dict) -> str:
+    w = inp["world"].strip().lower()
+    if not _ui("showWorld", w):
+        return "ERROR: the window is not ready."
+    return f"Opened 3D world '{w}'." + ("" if w in WORLDS else " (matched by name; ids: " + ", ".join(WORLDS) + ")")
+
+
+def open_panel_run(inp: dict) -> str:
+    p = inp["panel"].strip().lower()
+    if p not in PANELS:
+        return f"ERROR: unknown panel. Use one of: {', '.join(PANELS)}"
+    return "Opened " + p if _ui("openPanel", p) else "ERROR: the window is not ready."
+
+
+def set_theme_run(inp: dict) -> str:
+    t = inp["theme"].strip().lower()
+    if t not in THEMES:
+        return f"ERROR: unknown theme. Use one of: {', '.join(THEMES)}"
+    return "Theme set to " + t if _ui("setTheme", t) else "ERROR: the window is not ready."
+
+
+def focus_timer_run(inp: dict) -> str:
+    m = max(1, min(int(inp.get("minutes") or 25), 180))
+    return f"Focus timer started for {m} minutes." if _ui("focusStart", m) else "ERROR: the window is not ready."
+
+
 # ---------------------------------------------------------------- reminders & memory
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -838,6 +881,22 @@ TOOLS = {
         description="Cancel a reminder by its number.",
         schema=_schema({"id": {"type": "integer"}}, ["id"]), check=None, run=cancel_reminder_run,
         label="Reminder cancelled"),
+    "show_3d": dict(
+        description=("Open an interactive 3D world on screen (the user can rotate it by hand). World ids: " + ", ".join(WORLDS) +
+                     ". Russian names also work, e.g. 'солнечная система', 'ДНК', 'чёрная дыра'."),
+        schema=_schema({"world": S}, ["world"]), check=None, run=show_3d_run, label="3D world"),
+    "open_panel": dict(
+        description=("Open an Ultron screen: worlds (3D gallery), lab (chemistry lab), holo (hologram), jarvis (live system "
+                     "panel: CPU/GPU/RAM/network/processes), focus (focus timer), quiz (science quiz), briefing (spoken "
+                     "morning briefing), themes, gestures (hand gesture help), hub (menu of everything), sound (toggle "
+                     "sound effects), close (close all of them)."),
+        schema=_schema({"panel": S}, ["panel"]), check=None, run=open_panel_run, label="Opening panel"),
+    "set_theme": dict(
+        description="Change Ultron's colour theme: " + ", ".join(THEMES) + " (jarvis = blue).",
+        schema=_schema({"theme": S}, ["theme"]), check=None, run=set_theme_run, label="Theme"),
+    "focus_timer": dict(
+        description="Start a focus (pomodoro) timer on screen for N minutes; Ultron announces the end and a 5 minute break.",
+        schema=_schema({"minutes": {"type": "integer"}}, []), check=None, run=focus_timer_run, label="Focus timer"),
     "remember": dict(
         description=("Save a fact about the user to long-term memory (name, preferences, important info) "
                      "so you know it in future conversations."),

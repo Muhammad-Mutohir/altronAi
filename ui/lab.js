@@ -36,6 +36,16 @@
     O2: { f: "O₂", n: "Кислород", c: "#a8e6ff", st: "g" },
     H2: { f: "H₂", n: "Водород", c: "#cfe9ff", st: "g" },
     Cl2: { f: "Cl₂", n: "Хлор", c: "#c9f06a", st: "g" },
+    Ca: { f: "Ca", n: "Кальций", c: "#e9e4d8", st: "s" },
+    Na2CO3: { f: "Na₂CO₃", n: "Сода кальцинир.", c: "#f4f4f4", st: "s", ph: 11 },
+    FeCl3: { f: "FeCl₃", n: "Хлорид железа(III)", c: "#c97a1a", st: "s", ph: 3 },
+    KSCN: { f: "KSCN", n: "Роданид калия", c: "#f2f2f2", st: "s" },
+    NH3: { f: "NH₃", n: "Нашатырь (аммиак)", c: "#e9f3ff", st: "l", ph: 11 },
+    I2: { f: "I₂", n: "Йод", c: "#5a2a5a", st: "s" },
+    STARCH: { f: "Крахмал", n: "Крахмал", c: "#fffdf2", st: "s" },
+    LUMINOL: { f: "Люминол", n: "Люминол", c: "#f0f0c8", st: "s", ph: 11 },
+    C2H5OH: { f: "C₂H₅OH", n: "Спирт", c: "#f2f8ff", st: "l" },
+    BaCl2: { f: "BaCl₂", n: "Хлорид бария", c: "#f4f4f4", st: "s" },
   };
   const SHELF = Object.keys(S);
   // Product-only substances (not on the shelf) so chains work: Na + H2O makes H2, then add O2 + spark...
@@ -54,6 +64,11 @@
     Al2O3: { f: "Al₂O₃", n: "Оксид алюминия", c: "#eee", st: "s" }, FeM: { f: "Fe (расплав)", n: "Железо", c: "#ff8a3d", st: "s" },
     SO2: { f: "SO₂", n: "Сернистый газ", c: "#ddd", st: "g" }, CuO: { f: "CuO", n: "Оксид меди", c: "#222", st: "s" },
     CuM: { f: "Cu", n: "Медь", c: "#e0884f", st: "s" }, HClp: S.HCl, H2Op: S.H2O,
+    CaOH2: { f: "Ca(OH)₂", n: "Известковая вода", c: "#f4f4f4", st: "l", ph: 12 }, FeSCN: { f: "Fe(SCN)₃", n: "Роданид железа", c: "#8b0000", st: "l" },
+    FeOH3: { f: "Fe(OH)₃↓", n: "Гидроксид железа", c: "#8b4513", st: "s" }, IodStarch: { f: "I₂·крахмал", n: "Йод-крахмал", c: "#1a1050", st: "l" },
+    BaSO4: { f: "BaSO₄↓", n: "Сульфат бария", c: "#ffffff", st: "s" }, CuNH3: { f: "[Cu(NH₃)₄]²⁺", n: "Аммиакат меди", c: "#1a2bff", st: "l" },
+    NH4Cl: { f: "NH₄Cl", n: "Хлорид аммония", c: "#ffffff", st: "s" }, AgI: { f: "AgI↓", n: "Йодид серебра", c: "#f3e27a", st: "s" },
+    MgAc: { f: "(CH₃COO)₂Mg", n: "Ацетат магния", c: "#eef", st: "l" }, KCl: { f: "KCl", n: "Хлорид калия", c: "#eef", st: "l" },
   });
   const G = "#7CFF9B";
   // need: null | "heat" | "spark" | "fire" (heat or spark)
@@ -88,7 +103,64 @@
     { r: ["HCl", "NaOH"], p: ["NaCl", "H2Op"], eq: "HCl + NaOH → NaCl + H₂O", fx: ["neutral", 2, "#dff6ff"], t: "Нейтрализация: кислота + щёлочь = соль + вода. Раствор нагревается.", tags: ["нейтрализация", "экзо"] },
     { r: ["H2SO4", "NaOH"], p: ["Na2SO4", "H2Op"], eq: "H₂SO₄ + 2NaOH → Na₂SO₄ + 2H₂O", fx: ["neutral", 2, "#dff6ff"], t: "Нейтрализация серной кислоты щёлочью.", tags: ["нейтрализация", "экзо"] },
   ];
-  const DISSOLVE = { CuSO4: "#1f7fff", KMnO4: "#8b1a8f", NaCl: null, KI: null, AgNO3: null, PbNO3: null, NaHCO3: null };
+  R.push(
+    { r: ["Ca", "H2O"], p: ["CaOH2", "H2"], eq: "Ca + 2H₂O → Ca(OH)₂ + H₂↑", fx: ["bubbles", 3, "#ffffff"], t: "Кальций тонет и бурно выделяет водород. Получается известковая вода.", tags: ["газ", "экзо"] },
+    { r: ["Ca", "HCl"], p: ["CaCl2", "H2"], eq: "Ca + 2HCl → CaCl₂ + H₂↑", fx: ["bubbles", 4, "#ffffff"], t: "Кальций в кислоте реагирует очень бурно.", tags: ["газ", "кислота"] },
+    { r: ["Na2CO3", "HCl"], p: ["NaCl", "CO2", "H2Op"], eq: "Na₂CO₃ + 2HCl → 2NaCl + H₂O + CO₂↑", fx: ["bubbles", 4, "#ffffff"], t: "Карбонат + кислота = шипение углекислого газа.", tags: ["газ", "кислота"] },
+    { r: ["Na2CO3", "CH3COOH"], p: ["NaAc", "CO2", "H2Op"], eq: "Na₂CO₃ + 2CH₃COOH → 2CH₃COONa + H₂O + CO₂↑", fx: ["foam", 2, "#ffffff"], t: "Кальцинированная сода с уксусом даёт пену.", tags: ["газ", "пена"] },
+    { r: ["FeCl3", "KSCN"], p: ["FeSCN", "KCl"], eq: "FeCl₃ + 3KSCN → Fe(SCN)₃ + 3KCl", fx: ["color", 3, "#8b0000"], liquid: "#8b0000", t: "«Кровь из воды»: раствор мгновенно становится кроваво-красным. Так находят железо в растворе.", tags: ["цвет"] },
+    { r: ["FeCl3", "NaOH"], p: ["FeOH3", "NaCl"], eq: "FeCl₃ + 3NaOH → Fe(OH)₃↓ + 3NaCl", fx: ["precip", 3, "#8b4513"], t: "Бурый осадок гидроксида железа — это почти ржавчина.", tags: ["осадок", "цвет"] },
+    { r: ["I2", "STARCH"], p: ["IodStarch"], eq: "I₂ + крахмал → синий комплекс", fx: ["color", 3, "#1a1050"], liquid: "#1a1050", t: "Йод окрашивает крахмал в тёмно-синий. Так проверяют, есть ли крахмал в еде.", tags: ["цвет"] },
+    { r: ["LUMINOL", "H2O2"], p: ["H2Op"], eq: "люминол + H₂O₂ → свет (хемилюминесценция)", fx: ["glow", 4, "#3a7bff"], liquid: "#2a5bff", t: "Холодный синий свет без огня. Так криминалисты ищут следы крови.", tags: ["свет"] },
+    { r: ["C2H5OH", "O2"], need: "spark", p: ["CO2", "H2Op"], eq: "C₂H₅OH + 3O₂ → 2CO₂ + 3H₂O", fx: ["fire", 3, "#4f7dff"], t: "Пары спирта с кислородом вспыхивают голубым пламенем.", tags: ["огонь", "экзо"] },
+    { r: ["C2H5OH"], need: "fire", p: ["CO2", "H2Op"], eq: "C₂H₅OH + 3O₂ (воздух) → 2CO₂ + 3H₂O", fx: ["fire", 2, "#4f7dff"], t: "Спирт горит почти невидимым голубым пламенем.", tags: ["огонь"] },
+    { r: ["BaCl2", "H2SO4"], p: ["BaSO4", "HClp"], eq: "BaCl₂ + H₂SO₄ → BaSO₄↓ + 2HCl", fx: ["precip", 4, "#ffffff"], t: "Молочно-белый осадок. Сульфат бария пьют перед рентгеном желудка.", tags: ["осадок"] },
+    { r: ["BaCl2", "CuSO4"], p: ["BaSO4", "CuCl2x"], eq: "BaCl₂ + CuSO₄ → BaSO₄↓ + CuCl₂", fx: ["precip", 3, "#ffffff"], t: "Белый осадок в голубом растворе.", tags: ["осадок"] },
+    { r: ["CuSO4", "NH3"], p: ["CuNH3"], eq: "CuSO₄ + 4NH₃ → [Cu(NH₃)₄]SO₄", fx: ["color", 3, "#1a2bff"], liquid: "#1a2bff", t: "Голубой раствор становится насыщенно-синим, как чернила.", tags: ["цвет"] },
+    { r: ["NH3", "HCl"], p: ["NH4Cl"], eq: "NH₃ + HCl → NH₄Cl", fx: ["smoke", 4, "#ffffff"], t: "«Дым без огня»: два газа встречаются и превращаются в белый дым из крошечных кристаллов.", tags: ["дым"] },
+    { r: ["AgNO3", "KI"], p: ["AgI", "KNO3"], eq: "AgNO₃ + KI → AgI↓ + KNO₃", fx: ["precip", 3, "#f3e27a"], t: "Светло-жёлтый осадок йодида серебра.", tags: ["осадок", "цвет"] },
+    { r: ["Mg", "CH3COOH"], p: ["MgAc", "H2"], eq: "Mg + 2CH₃COOH → (CH₃COO)₂Mg + H₂↑", fx: ["bubbles", 2, "#ffffff"], t: "Даже слабая уксусная кислота растворяет магний с пузырьками водорода.", tags: ["газ"] },
+  );
+  S.CuCl2x = { f: "CuCl₂", n: "Хлорид меди", c: "#2aa0d0", st: "l" };
+
+  // 20 quests, kept between visits
+  const QUESTS = [
+    ["Первая реакция", "Смешай что угодно, лишь бы реагировало", (r) => true],
+    ["Водород!", "Получи газ H₂", (r) => r.p.includes("H2")],
+    ["Голубой осадок", "CuSO₄ + NaOH", (r) => r.p.includes("CuOH2")],
+    ["Золотой дождь", "Pb(NO₃)₂ + KI", (r) => r.p.includes("PbI2")],
+    ["Вулкан", "Сода + уксус", (r) => r.r.includes("NaHCO3")],
+    ["Зубная паста слона", "H₂O₂ + KI", (r) => r.eq.includes("(KI)")],
+    ["Бабах!", "Устрой любой взрыв", (r) => r.fx[0] === "explode"],
+    ["Разбей колбу", "Очень сильный взрыв (Cs + H₂O)", (r) => r.fx[0] === "explode" && r.fx[1] >= 4],
+    ["Термит", "Al + Fe₂O₃ + 🔥", (r) => r.eq.includes("Fe₂O₃")],
+    ["Кровь из воды", "FeCl₃ + KSCN", (r) => r.p.includes("FeSCN")],
+    ["Синий йод", "I₂ + крахмал", (r) => r.p.includes("IodStarch")],
+    ["Холодный свет", "Люминол + H₂O₂", (r) => r.r.includes("LUMINOL")],
+    ["Синее пламя", "Подожги спирт", (r) => r.r.includes("C2H5OH")],
+    ["Дым без огня", "NH₃ + HCl", (r) => r.p.includes("NH4Cl")],
+    ["Нейтрализация", "Кислота + щёлочь", (r) => (r.tags || []).includes("нейтрализация")],
+    ["Медь из раствора", "Fe + CuSO₄", (r) => r.p.includes("CuM")],
+    ["Белый осадок", "BaCl₂ + H₂SO₄ или AgNO₃ + NaCl", (r) => r.p.includes("BaSO4") || r.p.includes("AgCl")],
+    ["Цепная реакция", "2 реакции в одной колбе подряд", (r, st) => st.chain >= 2],
+    ["Подрывник", "5 взрывов всего", (r, st) => st.booms >= 5],
+    ["Великий химик", "15 разных реакций", (r, st) => st.seen.length >= 15],
+  ];
+  const QS = Object.assign({ done: [], booms: 0, seen: [] }, JSON.parse(localStorage.getItem("ultronLabQuests") || "{}"));
+  QS.chain = 0;
+  function questCheck(rule) {
+    QS.chain++; if (rule.fx[0] === "explode") QS.booms++; if (!QS.seen.includes(rule.eq)) QS.seen.push(rule.eq);
+    QUESTS.forEach(([title, , ok], i) => { if (!QS.done.includes(i) && ok(rule, QS)) { QS.done.push(i); setTimeout(() => questToast(title), 600); } });
+    localStorage.setItem("ultronLabQuests", JSON.stringify({ done: QS.done, booms: QS.booms, seen: QS.seen })); renderQuests();
+  }
+  function questToast(title) { const el = document.getElementById("labToast"); el.innerHTML = `🏆 ЗАДАНИЕ ВЫПОЛНЕНО: <b>${title}</b> (${QS.done.length}/${QUESTS.length})`; el.classList.add("on");
+    clearTimeout(questToast.t); questToast.t = setTimeout(() => el.classList.remove("on"), 3200); if (window.ultronSfx) window.ultronSfx("win"); }
+  function renderQuests() {
+    const el = document.getElementById("labQuests"); if (!el) return;
+    if (!el.dataset.bound) { el.dataset.bound = 1; if (innerHeight < 860) el.classList.add("min"); el.addEventListener("click", (e) => { if (e.target.tagName === "H3") el.classList.toggle("min"); }); }
+    el.innerHTML = `<h3>ЗАДАНИЯ ${QS.done.length}/${QUESTS.length}</h3>` + QUESTS.map(([t, h], i) => `<div class="q ${QS.done.includes(i) ? "ok" : ""}"><b>${QS.done.includes(i) ? "✔" : "○"} ${t}</b><span>${h}</span></div>`).join("");
+  }
+  const DISSOLVE = { CuSO4: "#1f7fff", KMnO4: "#8b1a8f", NaCl: null, KI: null, AgNO3: null, PbNO3: null, NaHCO3: null, FeCl3: "#c97a1a", I2: "#7a4a1a" };
 
   // =====================================================================================
   // 3D lab (three.js). Everything you touch is a 3D object: jars on holographic shelves,
@@ -131,7 +203,7 @@
       contents = contents.filter((id) => !rule.r.includes(id)).concat(rule.p.filter((p) => !contents.includes(p)));
       if (rule.p.some((p) => S[p].st === "l")) level = Math.max(level, 0.3);
       info = rule; history.unshift(rule.eq); history = history.slice(0, 7);
-      effect(rule); syncContents(); renderInfo();
+      effect(rule); syncContents(); renderInfo(); questCheck(rule);
       setTimeout(() => react(null), 900);   // products can react further (Na + H2O makes H2; add O2 + spark...)
       return true;
     }
@@ -141,7 +213,7 @@
   }
   function setLiquid(hex) { liquidTgt = new T.Color(hex); if (!liquidCol) liquidCol = liquidTgt.clone(); }
   function empty() {
-    contents = []; level = 0; liquidCol = liquidTgt = null; heat = false; info = null; shattered = false; glowT = 0;
+    contents = []; level = 0; liquidCol = liquidTgt = null; heat = false; info = null; shattered = false; glowT = 0; QS.chain = 0;
     glass.visible = rim.visible = true; addSys.list.length = 0; normSys.list.length = 0;
     shards.splice(0).forEach((s) => scene.remove(s.m)); syncContents(); renderInfo(); drawPanels();
   }
@@ -154,7 +226,9 @@
     const [type, power, color] = rule.fx, m = mouth(), c = new T.Color(color);
     temp = Math.max(temp, 22 + power * (type === "thermite" ? 500 : 40));
     if (rule.liquid) setLiquid(rule.liquid);
-    if (type === "explode") {
+    if (window.ultronSfx) window.ultronSfx(type === "explode" || type === "thermite" ? "boom" : type === "fire" || type === "flash" ? "fire" : "fizz");
+    if (type === "smoke") { spray(normSys, m, 140 * power, new T.Color(0xf4f4f4), "smoke"); spray(normSys, FL.clone().add(new T.Vector3(0, 1.2, 0)), 60 * power, new T.Color(0xffffff), "smoke"); }
+    else if (type === "explode") {
       cam.shake = 0.08 + power * 0.07; flashA = 0.3 + power * 0.13; $("labFlash").style.background = color;
       spray(addSys, m, 120 + power * 80, c, "fire"); spray(normSys, m, 40 + power * 20, new T.Color(0x888888), "smoke");
       ring(m, c, power); glowT = 1.2; glowColor = color;
@@ -278,8 +352,8 @@
   }
   function buildShelves() {
     const ids = SHELF, perRow = 10;
-    for (let k = 0; k < 3; k++) {
-      const R = 5.2 + k * 0.95, y = 0.15 + k * 0.95, a0 = -1.0, a1 = 1.0;
+    for (let k = 0; k < Math.ceil(ids.length / perRow); k++) {
+      const R = 5.2 + k * 0.95, y = 0.15 + k * 0.9, a0 = -1.0, a1 = 1.0;
       const pts = []; for (let i = 0; i <= 40; i++) { const a = a0 - 0.08 + (a1 - a0 + 0.16) * i / 40; pts.push(new T.Vector3(FL.x + Math.sin(a) * R, y - 0.02, FL.z - Math.cos(a) * R)); }
       const shelf = new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.8 }));
       scene.add(shelf);
@@ -625,7 +699,7 @@
     zapLine = new T.Line(new T.BufferGeometry().setAttribute("position", new T.BufferAttribute(new Float32Array(30), 3)),
       new T.LineBasicMaterial({ color: 0xcfe9ff })); zapLine.visible = false; zapLine.frustumCulled = false; scene.add(zapLine);
     resize(); addEventListener("resize", resize); bindMouse(renderer.domElement);
-    renderInfo(); updateReadout();
+    renderInfo(); updateReadout(); renderQuests();
     return true;
   }
 

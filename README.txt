@@ -159,3 +159,23 @@ HAND MOUSE (phone HANDS -> MOUSE): the cursor follows your palm and
 stays still while you pinch. Quick pinch = click, two = double click,
 hold = drag, thumb + middle = right click, index + middle finger up
 and move up/down = scroll.
+
+==================================================================
+ ✦ HUB (F1) - EVERYTHING IN ONE MENU
+==================================================================
+ 🌌 WORLDS   55 interactive 3D worlds: solar system, Earth, black hole,
+             galaxy, DNA, atoms, molecules (H2O, CO2, C60 ...), 4D cube,
+             fractals, pendulums, magnetic field, volcano, city, ocean...
+             Mouse: drag / wheel / arrow keys. Hand (phone -> HANDS -> 3D / LAB):
+             pinch + move = rotate, two hands = zoom, open hand swipe = next world.
+             Or just ask: "покажи чёрную дыру".
+ ⚗ LAB       40 substances, 45 reactions, 20 quests (progress is saved).
+ 📊 SYSTEM   live CPU / GPU / VRAM / RAM / disk / network / processes.
+ ⏱ FOCUS     focus timer, Ultron announces the end and a break.
+ ❓ QUIZ      40 science questions, best score saved.
+ ☀ BRIEFING  time, weather, today's reminders, PC state - spoken. Runs once
+             a day on start. Optional "city" in settings.json for the weather.
+ 🎨 THEMES   8 colour themes ("сделай как Джарвис" = blue).
+ ✋ GESTURES  phone -> HANDS -> GESTURES:  👍 allow · ✊ stop · ✌️ 3D worlds ·
+             ☝️ play/pause · 🤙 next track · 🤘 lab · 🖐 close windows.
+ 🔊 SOUNDS   synthesised sound effects (toggle in HUB).

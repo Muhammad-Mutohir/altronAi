@@ -377,7 +377,7 @@ class Remote:
         t = m.get("t")
         if t == "hands":
             hands = m.get("hands") or []
-            self.mode = "scene" if m.get("mode") == "scene" else "mouse"
+            self.mode = m.get("mode") if m.get("mode") in ("scene", "gesture") else "mouse"
             if self.mode == "mouse":
                 if hands:
                     self.mouse.update(hands[0]["lm"])

@@ -8,7 +8,7 @@
     body.classList.contains("speaking") ? "speak" :
     body.classList.contains("thinking") ? "think" :
     body.classList.contains("awake") ? "awake" : "idle";
-  const COLORS = {
+  const COLORS = window.ultronColors = {
     idle:   [255, 42, 42],
     think:  [255, 96, 64],
     speak:  [255, 52, 52],

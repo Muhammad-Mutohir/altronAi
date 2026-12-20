@@ -172,6 +172,7 @@ class Api:
                             lambda text: self._phone_message(text, []),
                             lambda kind, n: self._ui._js("linkPhones", n))
         tools.PHONE["send"] = lambda text: self._phone.send("🔴 Ultron: " + text)
+        tools.UI["js"] = self._ui._js
 
     # --- state & settings -------------------------------------------
     @property
@@ -506,6 +507,107 @@ class Api:
                 "disk": round(du.used / du.total * 100), "disk_free": round(du.free / 1024 ** 3, 1),
                 "uptime": f"{up // 3600}h {up % 3600 // 60:02d}m",
                 "phone": self._phone.state == "linked", "listening": self._listener.running}
+
+    # --- HUB extras: system panel, briefing, voice, quick actions -----
+    def sysinfo(self):
+        """Everything the system panel shows: CPU/RAM/disk, GPU, network speed, battery, top processes."""
+        import subprocess
+        import time as _t
+        info = self.telemetry()
+        now = _t.time()
+        flags = subprocess.CREATE_NO_WINDOW
+
+        def run(cmd, timeout=4):
+            try:
+                return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, creationflags=flags,
+                                      encoding="utf-8", errors="ignore").stdout
+            except Exception:
+                return ""
+        out = run(["nvidia-smi", "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total",
+                   "--format=csv,noheader,nounits"]).strip().splitlines()
+        if out:
+            try:
+                name, util, temp, used, total = [x.strip() for x in out[0].split(",")]
+                info["gpu"] = {"name": name, "util": int(util), "temp": int(temp), "mem_used": int(used), "mem_total": int(total)}
+            except ValueError:
+                pass
+        # network: bytes counters from "netstat -e", speed = difference since last call
+        for line in run(["netstat", "-e"]).splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+                rx, tx = int(parts[1]), int(parts[2])
+                prev = getattr(self, "_net_prev", None)
+                self._net_prev = (now, rx, tx)
+                if prev and now > prev[0]:
+                    dt = now - prev[0]
+                    info["net"] = {"down": round((rx - prev[1]) / dt / 1024, 1), "up": round((tx - prev[2]) / dt / 1024, 1)}
+                break
+        # processes by memory (cached for 4 s: tasklist is slow)
+        cache = getattr(self, "_proc_cache", (0, [], 0))
+        if now - cache[0] > 4:
+            import csv
+            import io
+            mem: dict[str, int] = {}
+            rows = list(csv.reader(io.StringIO(run(["tasklist", "/fo", "csv", "/nh"], 8))))
+            for r in rows:
+                if len(r) >= 5:
+                    kb = int("".join(ch for ch in r[4] if ch.isdigit()) or 0)
+                    mem[r[0]] = mem.get(r[0], 0) + kb
+            top = sorted(mem.items(), key=lambda x: -x[1])[:8]
+            cache = (now, [{"name": n, "mb": kb // 1024} for n, kb in top], len(rows))
+            self._proc_cache = cache
+        info["procs"], info["proc_count"] = cache[1], cache[2]
+        # battery
+        import ctypes
+
+        class PS(ctypes.Structure):
+            _fields_ = [("ac", ctypes.c_byte), ("flag", ctypes.c_byte), ("pct", ctypes.c_byte), ("r", ctypes.c_byte),
+                        ("life", ctypes.c_ulong), ("full", ctypes.c_ulong)]
+        ps = PS()
+        info["battery"] = None
+        if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(ps)) and ps.flag != -128 and 0 <= ps.pct <= 100 and not (ps.flag & 128):
+            info["battery"] = ps.pct
+        return info
+
+    def briefing(self):
+        """Short spoken briefing: greeting, date, weather, today's reminders, PC state."""
+        import datetime as _d
+        ru = self._settings.get("language", "ru") != "en"
+        now = _d.datetime.now()
+        h = now.hour
+        hello = ("Доброе утро" if 5 <= h < 12 else "Добрый день" if h < 18 else "Добрый вечер" if h < 23 else "Доброй ночи") if ru else \
+            ("Good morning" if 5 <= h < 12 else "Good afternoon" if h < 18 else "Good evening")
+        months = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+        lines = [f"{hello}. Сейчас {now:%H:%M}, {now.day} {months[now.month - 1]}." if ru else f"{hello}. It is {now:%H:%M}, {now:%B %d}."]
+        try:
+            import requests
+            city = (self._settings.get("city") or "").strip()
+            r = requests.get(f"https://wttr.in/{requests.utils.quote(city)}", params={"format": "j1", "lang": "ru" if ru else "en"}, timeout=5)
+            cc = r.json()["current_condition"][0]
+            desc = (cc.get("lang_ru") or cc.get("weatherDesc") or [{"value": ""}])[0]["value"]
+            lines.append(f"На улице {cc['temp_C']}°, {desc.lower()}." if ru else f"Outside it is {cc['temp_C']}°C, {desc.lower()}.")
+        except Exception:
+            pass
+        today = [r for r in tools.load_reminders() if str(r.get("due", "")).startswith(now.strftime("%Y-%m-%d"))]
+        if today:
+            lines.append((f"Напоминаний на сегодня: {len(today)}. Первое: {today[0].get('text', '')}." if ru else
+                          f"Reminders today: {len(today)}. First: {today[0].get('text', '')}."))
+        t = self.telemetry()
+        lines.append(f"Системы в норме: процессор {t['cpu']}%, память {t['ram']}%, на диске свободно {t['disk_free']} гигабайт." if ru else
+                     f"Systems nominal: CPU {t['cpu']}%, memory {t['ram']}%, {t['disk_free']} GB free.")
+        return {"text": " ".join(lines)}
+
+    def say(self, text: str):
+        threading.Thread(target=self._say, args=(str(text)[:600],), daemon=True).start()
+        return True
+
+    def quick(self, action: str):
+        if action in tools.VK:
+            return tools.media_control_run({"action": action})
+        if action == "stop":
+            self.stop()
+            return "stopped"
+        return "unknown"
 
     # --- Protection Protocol (demo) ----------------------------------
     def _protect_cmd(self, cmd: str):

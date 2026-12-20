@@ -59,6 +59,8 @@
       <button class="icon" id="btnLink" title="Connect your iPhone / Android (chat, screen, camera hand control)">📱 LINK</button>
       <button class="icon" id="btnHolo" title="3D hologram you move with your hand">⬡ 3D</button>
       <button class="icon" id="btnLab" title="Chemistry lab: mix substances, heat, spark, explode">⚗ LAB</button>
+      <button class="icon" id="btnWorlds" title="55 interactive 3D worlds">🌌 WORLDS</button>
+      <button class="icon hub-btn" id="btnHub" title="Everything Ultron can do (F1)">✦ HUB</button>
       <button class="icon" id="btnProjects" title="Open the Ultron Projects folder">▤ PROJECTS</button>
       <button class="icon" id="btnSettings" title="Settings and API key">⚙ SETTINGS</button>
     </div>
@@ -244,6 +246,21 @@
   <div id="holoMsg" class="holo-msg"></div>
 </div>
 
+<div class="worlds hidden" id="worlds">
+  <div id="worldsStage"></div>
+  <div class="lab-top">
+    <span class="lab-title">🌌 ULTRON · 3D-МИРЫ</span>
+    <span id="worldsCount" class="lab-read"></span>
+    <span id="worldsHand" class="lab-hand"></span>
+    <button id="worldsPrev">◀</button><button id="worldsNext">▶</button>
+    <button id="worldsClose">✕ ЗАКРЫТЬ</button>
+  </div>
+  <div id="worldsList" class="w-list"></div>
+  <div class="w-card"><h2 id="worldsTitle"></h2><p id="worldsDesc"></p></div>
+  <div class="lab-help"><b>Мышь</b>: тянуть = вращать · колесо = зум · ← → = другой мир · Esc = выйти.
+    <b>Рука</b> (телефон → РУКИ → 3D / LAB): щипок + движение = вращать · щипок двумя руками = зум · открытая ладонь, взмах влево/вправо = следующий мир.</div>
+  <div id="worldsMsg" class="holo-msg"></div>
+</div>
 <div class="lab hidden" id="lab">
   <div id="labStage"></div>
   <div class="lab-top">
@@ -253,6 +270,7 @@
     <button id="labClose">✕ ЗАКРЫТЬ</button>
   </div>
   <div id="labInfo" class="lab-info"></div>
+  <div id="labQuests" class="lab-quests"></div>
   <div class="lab-help"><b>Рукой</b> (телефон → РУКИ → 3D / LAB): <b>щипок</b> по банке = взять · перенеси к колбе и <b>разожми</b> = налить · щипок по кнопке = нажать · <b>вторая рука щипком</b> = повернуть вид.
     <b>Мышью</b>: клик по банке = налить · перетащить · тянуть фон = вращать · колесо = зум · Esc = выйти</div>
   <div id="labToast" class="lab-toast"></div>
@@ -267,5 +285,7 @@
 <script src="protect.js"></script>
 <script src="holo.js"></script>
 <script src="lab.js"></script>
+<script src="worlds.js"></script>
+<script src="extras.js"></script>
 </body>
 </html>
