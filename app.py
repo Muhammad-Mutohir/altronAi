@@ -575,17 +575,27 @@ class Api:
         ru = self._settings.get("language", "ru") != "en"
         now = _d.datetime.now()
         h = now.hour
-        hello = ("Доброе утро" if 5 <= h < 12 else "Добрый день" if h < 18 else "Добрый вечер" if h < 23 else "Доброй ночи") if ru else \
-            ("Good morning" if 5 <= h < 12 else "Good afternoon" if h < 18 else "Good evening")
+        part = 0 if h < 5 or h >= 23 else 1 if h < 12 else 2 if h < 18 else 3
+        hello = (["Доброй ночи", "Доброе утро", "Добрый день", "Добрый вечер"] if ru else
+                 ["Good night", "Good morning", "Good afternoon", "Good evening"])[part]
         months = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
         lines = [f"{hello}. Сейчас {now:%H:%M}, {now.day} {months[now.month - 1]}." if ru else f"{hello}. It is {now:%H:%M}, {now:%B %d}."]
         try:
             import requests
             city = (self._settings.get("city") or "").strip()
-            r = requests.get(f"https://wttr.in/{requests.utils.quote(city)}", params={"format": "j1", "lang": "ru" if ru else "en"}, timeout=5)
-            cc = r.json()["current_condition"][0]
-            desc = (cc.get("lang_ru") or cc.get("weatherDesc") or [{"value": ""}])[0]["value"]
-            lines.append(f"На улице {cc['temp_C']}°, {desc.lower()}." if ru else f"Outside it is {cc['temp_C']}°C, {desc.lower()}.")
+            r = requests.get(f"https://wttr.in/{requests.utils.quote(city)}", params={"format": "%t|%C", "lang": "ru" if ru else "en", "m": ""}, timeout=5)
+            temp, desc = (r.text.strip().split("|") + [""])[:2]
+            if r.ok and temp and "<" not in r.text:
+                desc = desc.strip().lower()
+                if ru:  # wttr.in does not always translate, so map the common words ourselves
+                    for en, rus in (("thunder", "гроза"), ("heavy snow", "сильный снег"), ("snow", "снег"), ("sleet", "мокрый снег"),
+                                    ("heavy rain", "сильный дождь"), ("drizzle", "морось"), ("rain", "дождь"), ("shower", "ливень"),
+                                    ("fog", "туман"), ("mist", "дымка"), ("overcast", "пасмурно"), ("partly cloudy", "переменная облачность"),
+                                    ("cloudy", "облачно"), ("sunny", "солнечно"), ("clear", "ясно")):
+                        if en in desc:
+                            desc = rus
+                            break
+                lines.append(f"На улице {temp.replace('+', '')}, {desc}." if ru else f"Outside it is {temp}, {desc}.")
         except Exception:
             pass
         today = [r for r in tools.load_reminders() if str(r.get("due", "")).startswith(now.strftime("%Y-%m-%d"))]
