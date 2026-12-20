@@ -173,7 +173,29 @@
   </div>
 </div>
 
+<div class="protect hidden" id="protect">
+  <div class="pp-grid"></div>
+  <div class="pp-box">
+    <div class="pp-tag">ДЕМО-РЕЖИМ · PROTECTION PROTOCOL</div>
+    <svg class="pp-shield" viewBox="0 0 100 116" aria-hidden="true">
+      <path d="M50 4 L92 20 V56 C92 84 72 104 50 112 C28 104 8 84 8 56 V20 Z"/>
+      <path class="in" d="M50 20 L78 31 V56 C78 75 66 90 50 96 C34 90 22 75 22 56 V31 Z"/>
+    </svg>
+    <h1 id="ppTitle">ПРОТОКОЛ ЗАЩИТЫ АКТИВЕН</h1>
+    <div class="pp-sub" id="ppSub"></div>
+    <div class="pp-pips" id="ppPips"></div>
+    <div class="pp-count" id="ppCount">ПОПЫТКИ: 0 / 3</div>
+    <form id="ppForm" autocomplete="off">
+      <input id="ppCode" inputmode="numeric" maxlength="6" placeholder="••••••" spellcheck="false">
+      <button type="submit">ПОДТВЕРДИТЬ</button>
+    </form>
+    <div class="pp-msg" id="ppMsg"></div>
+    <div class="pp-hint">Esc — выйти из полноэкранного режима · окно закрывается как обычно (✕ или Alt+F4)</div>
+  </div>
+</div>
+
 <script src="fx.js"></script>
 <script src="app.js"></script>
+<script src="protect.js"></script>
 </body>
 </html>

@@ -32,6 +32,8 @@ HELP = ("Ultron is linked to this phone.\n\n"
         "/sleep - sleep mode\n"
         "/lock - lock the PC\n"
         "/cancel - cancel a pending shutdown\n"
+        "/protect - Protection Protocol (demo): status screen + one-time code\n"
+        "/unlock - turn the Protection Protocol off\n"
         "/stop - stop what Ultron is doing")
 
 
@@ -48,6 +50,7 @@ class PhoneLink:
         self._offset = 0
         self._http = requests.Session()
         self._token_seen = None
+        self.on_protect = None              # (cmd: "on" | "off" | "yes" | "no") -> None
 
     # ------------------------------------------------------------ basics
     @property
@@ -146,7 +149,18 @@ class PhoneLink:
             q = u["callback_query"]
             if q.get("message", {}).get("chat", {}).get("id") != self.chat:
                 return
-            ok, _, cid = (q.get("data") or "").partition(":")
+            data = q.get("data") or ""
+            if data.startswith("pp:"):
+                if self.on_protect:
+                    self.on_protect("yes" if data == "pp:ok" else "no")
+                try:
+                    self._call("answerCallbackQuery", callback_query_id=q["id"])
+                    self._call("editMessageReplyMarkup", chat_id=self.chat,
+                               message_id=q["message"]["message_id"], reply_markup={"inline_keyboard": []})
+                except Exception:
+                    pass
+                return
+            ok, _, cid = data.partition(":")
             self._on_answer(cid, ok == "ok")
             try:
                 self._call("answerCallbackQuery", callback_query_id=q["id"],
@@ -181,6 +195,10 @@ class PhoneLink:
         if cmd == "/stop":
             self._on_stop()
             self.send("Stopped.")
+            return
+        if cmd in ("/protect", "/unlock"):
+            if self.on_protect:
+                self.on_protect("on" if cmd == "/protect" else "off")
             return
         quick = {"/screen": "Take a screenshot and tell me in one sentence what is on the screen.",
                  "/status": "Give me a short system status: disk space, memory, uptime.",

@@ -81,6 +81,10 @@ PHONE (Telegram, free)
      From now on the bot obeys only your Telegram. Others are ignored.
   4. Tick "Start Ultron with Windows", so he is ready whenever the PC is on.
   On the phone: write any command, or /screen /status /off /restart /sleep /lock /cancel /stop.
+  /protect = "Protection Protocol" demo: Ultron's window shows a full-screen status screen and the
+  phone gets a one-time code (also ✅/❌ buttons). Typing the code on the PC turns it off. 3 wrong codes
+  lock only Ultron (it stops taking commands on the PC) until you send /unlock. The PC is never shut
+  down or locked, and the window still closes normally (Esc leaves full screen, Alt+F4 closes).
   Risky actions show ALLOW / DENY buttons on the phone.
   Ultron writes to the phone: when the PC turns on, reminders, and problems
   (disk almost full, memory full, processor at 100% for 5+ minutes).

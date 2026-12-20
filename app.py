@@ -24,6 +24,7 @@ from ultron import attachments, tools  # noqa: E402
 from ultron.brain import Brain  # noqa: E402
 from ultron.gemini_brain import GeminiBrain  # noqa: E402
 from ultron.listener import AlwaysListener  # noqa: E402
+from ultron.protect import Protocol  # noqa: E402
 from ultron.phone import PhoneLink, watch_health  # noqa: E402
 from ultron.voice import DEFAULT_VOICE, VOICES, Ears, Voice  # noqa: E402
 
@@ -122,6 +123,8 @@ class Api:
         self._phone = PhoneLink(self._settings, self._save_settings_file, self._phone_message,
                                 self._ui.answer, self.stop)
         self._ui.phone = self._phone
+        self._protect = Protocol(self._settings, self._save_settings_file, self._ui._js, self._phone)
+        self._phone.on_protect = self._protect_cmd
         tools.PHONE["send"] = lambda text: self._phone.send("🔴 Ultron: " + text)
 
     # --- state & settings -------------------------------------------
@@ -199,7 +202,7 @@ class Api:
     def send(self, text: str, files=None):
         text = (text or "").strip()
         files = [f for f in (files or []) if isinstance(f, str)]
-        if (not text and not files) or self._brain.busy:
+        if (not text and not files) or self._brain.busy or self._protect.on:
             return False
         self._brain.busy = True
         self._voice.stop()
@@ -357,6 +360,8 @@ class Api:
         self._ui._js("listenState", state)
 
     def _heard_wake(self):
+        if self._protect.on:
+            return
         self._wake_pending = True
         self._ui._js("wake")
         ru = self._settings.get("language") == "ru"
@@ -417,6 +422,33 @@ class Api:
                 "uptime": f"{up // 3600}h {up % 3600 // 60:02d}m",
                 "phone": self._phone.state == "linked", "listening": self._listener.running}
 
+    # --- Protection Protocol (demo) ----------------------------------
+    def _protect_cmd(self, cmd: str):
+        if cmd == "on":
+            self.stop()
+            self._protect.activate()
+        elif cmd == "off":
+            self._protect.deactivate("Снято командой /unlock")
+        else:
+            self._protect.answer(cmd == "yes")
+
+    def protect_view(self):
+        return self._protect.view()
+
+    def protect_check(self, code: str):
+        return self._protect.check(code)
+
+    def protect_fullscreen(self, on: bool):
+        """Esc leaves full screen; the window always closes normally (X / Alt+F4)."""
+        w = self._ui._window
+        if w is not None and getattr(self, "_fullscreen", False) != bool(on):
+            self._fullscreen = bool(on)
+            try:
+                w.toggle_fullscreen()
+            except Exception as e:
+                print("fullscreen toggle failed:", e)
+        return True
+
     def uninstall(self):
         """Start Uninstall-Ultron.bat in its own window, then close Ultron."""
         import subprocess
@@ -451,6 +483,7 @@ class Api:
             print("drag-and-drop not available:", e)
         threading.Thread(target=self._reminder_loop, daemon=True).start()
         self._phone.start()
+        self._protect.resume()
         threading.Thread(target=watch_health, args=(self._alert,), daemon=True).start()
         self._prewarm()
         try:
