@@ -230,9 +230,9 @@ textarea { flex: 1; resize: none; background: transparent; color: var(--text); b
 .card::-webkit-scrollbar { width: 8px; } .card::-webkit-scrollbar-thumb { background: rgba(var(--accent), .25); }
 .card h2 { margin: 0 0 16px; letter-spacing: 8px; font-size: 20px; color: #fff; text-shadow: 0 0 14px var(--a-glow); }
 .card label { display: block; font-size: 11px; letter-spacing: 2px; color: var(--steel); margin: 14px 0 6px; }
-.card input[type=password], .card select { width: 100%; background: rgba(0,0,0,.5); color: var(--text);
+.card input[type=password], .card input[type=text], .card select { width: 100%; background: rgba(0,0,0,.5); color: var(--text);
   border: 1px solid var(--line); padding: 10px; font-family: var(--mono); font-size: 13px; outline: none; user-select: text; }
-.card input[type=password]:focus, .card select:focus { border-color: rgba(var(--accent), .6); }
+.card input[type=password]:focus, .card input[type=text]:focus, .card select:focus { border-color: rgba(var(--accent), .6); }
 .card select option { background: #0c0e13; }
 .card input[type=range] { width: 100%; accent-color: var(--a); }
 .card .row { display: flex; gap: 14px; } .card .row > div { flex: 1; min-width: 0; }

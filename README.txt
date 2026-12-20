@@ -10,6 +10,15 @@ FREE BRAIN (Google Gemini) - default
   3. In Ultron: SETTINGS -> Brain: "Google Gemini (FREE)" -> paste the key -> SAVE.
   Free tier has daily limits, and Google may use free-tier chats to improve its products.
 
+GEMINI DOES NOT WORK IN YOUR COUNTRY? (for example Russia)
+  Google does not offer the Gemini API everywhere. Two ways out, both in SETTINGS:
+  A) Proxy / VPN port: if you have a VPN app (v2rayN, Hiddify, Clash...), copy its local
+     address and port, like http://127.0.0.1:10809 or socks5://127.0.0.1:10808, into
+     "Proxy / VPN port" and SAVE. Only Ultron's own requests go through it.
+  B) Brain = "OpenRouter free models": sign up at openrouter.ai/keys, click "Create API Key",
+     paste the key (starts with sk-or-) and SAVE. No Google, no VPN needed. Free models have a
+     daily limit and are weaker than Gemini; Ultron picks a free model by itself.
+
 PAID BRAIN (Anthropic Claude) - strongest, optional
   1. Go to  https://console.anthropic.com  and sign up / log in.
   2. Open "Billing" and add a little credit (the key does not work with $0).

@@ -12,3 +12,5 @@ google-genai
 pillow
 piper-tts
 requests
+pysocks
+socksio

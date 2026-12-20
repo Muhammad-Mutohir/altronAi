@@ -138,6 +138,9 @@ class GeminiBrain(Brain):
             if e.code == 429:
                 self.ui.error("Free Gemini limit reached for now. Wait a minute (or until tomorrow for the "
                               "daily limit) and try again.")
+            elif "location is not supported" in msg.lower() or "not available in your country" in msg.lower():
+                self.ui.error("Google does not offer Gemini in this country. Open ⚙ SETTINGS and either put your "
+                              "VPN app's address into 'Proxy', or switch Brain to 'OpenRouter free models'.")
             elif e.code in (401, 403) or "API key" in msg or "API_KEY" in msg:
                 self.ui.error("Google rejected the Gemini key. Open ⚙ SETTINGS and paste a valid key "
                               "from aistudio.google.com/apikey.")
@@ -150,7 +153,8 @@ class GeminiBrain(Brain):
             del self.contents[snapshot:]
             name = type(e).__name__
             if "Connect" in name or "Timeout" in name:
-                self.ui.error("Cannot reach Google. Check your internet connection.")
+                self.ui.error("Cannot reach Google. Check your internet connection"
+                              + (" and that your VPN app (the proxy in ⚙ SETTINGS) is on." if os.environ.get("ULTRON_PROXY") else "."))
             else:
                 self.ui.error(f"Internal error: {name}: {e}")
         finally:

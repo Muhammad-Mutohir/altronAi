@@ -24,13 +24,14 @@ from ultron import attachments, tools  # noqa: E402
 from ultron.brain import Brain  # noqa: E402
 from ultron.gemini_brain import GeminiBrain  # noqa: E402
 from ultron.listener import AlwaysListener  # noqa: E402
+from ultron.openrouter_brain import OpenRouterBrain  # noqa: E402
 from ultron.protect import Protocol  # noqa: E402
 from ultron.phone import PhoneLink, watch_health  # noqa: E402
 from ultron.voice import DEFAULT_VOICE, VOICES, Ears, Voice  # noqa: E402
 
 ENV_FILE = APP_DIR / ".env"
 SETTINGS_FILE = APP_DIR / "settings.json"
-DEFAULTS = {"provider": "gemini", "voice": DEFAULT_VOICE, "robot": 0.55, "depth": 22, "always_listen": False, "speak": True, "effort": "low", "language": "en", "voice_engine": "offline", "telegram_chat": 0, "confirm": "always"}
+DEFAULTS = {"provider": "gemini", "voice": DEFAULT_VOICE, "robot": 0.55, "depth": 22, "always_listen": False, "speak": True, "effort": "low", "language": "en", "voice_engine": "offline", "telegram_chat": 0, "confirm": "always", "openrouter_model": ""}
 
 load_dotenv(ENV_FILE, override=True)
 STARTUP_FILE = Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup/Ultron.cmd"
@@ -43,6 +44,37 @@ def load_settings() -> dict:
     except (OSError, ValueError):
         pass
     return s
+
+
+PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+_proxy_set = {"on": False}
+
+
+def apply_proxy(url: str):
+    """Send Ultron's own internet requests (AI, Telegram, downloads) through a proxy / VPN port.
+    Only this program is affected, not the rest of the PC."""
+    url = (url or "").strip()
+    if _proxy_set["on"] or url:
+        for v in PROXY_VARS:
+            os.environ.pop(v, None)
+    _proxy_set["on"] = bool(url)
+    if url:
+        for v in PROXY_VARS:
+            os.environ[v] = url
+        os.environ["NO_PROXY"] = os.environ["no_proxy"] = "localhost,127.0.0.1,::1"
+
+
+def check_proxy(url: str) -> str:
+    """'' if the proxy address looks right, else an explanation."""
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    if u.scheme not in ("http", "https", "socks5", "socks5h") or not u.hostname or not u.port:
+        return ("The proxy should look like http://127.0.0.1:10809 or socks5://127.0.0.1:10808 "
+                "(the address and port your VPN app shows).")
+    return ""
+
+
+apply_proxy(os.environ.get("ULTRON_PROXY", ""))
 
 
 def save_key(key: str, name: str = "ANTHROPIC_API_KEY"):
@@ -112,7 +144,8 @@ class Api:
         self._settings = load_settings()
         self._ui = UIBridge()
         self._brains = {"claude": Brain(self._ui, self._settings),
-                        "gemini": GeminiBrain(self._ui, self._settings)}
+                        "gemini": GeminiBrain(self._ui, self._settings),
+                        "openrouter": OpenRouterBrain(self._ui, self._settings)}
         self._voice = Voice(on_state=self._on_speaking)
         self._ears = Ears("base")
         self._listener = AlwaysListener(self._ears, self._heard_command, self._heard_wake,
@@ -135,10 +168,14 @@ class Api:
     def get_state(self):
         has_claude = bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
         has_gemini = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+        has_or = bool(os.environ.get("OPENROUTER_API_KEY", "").strip())
+        prov = self._settings.get("provider")
         return {
             "has_claude_key": has_claude,
             "has_gemini_key": has_gemini,
-            "has_key": has_gemini if self._settings.get("provider") == "gemini" else has_claude,
+            "has_openrouter_key": has_or,
+            "has_key": {"gemini": has_gemini, "openrouter": has_or}.get(prov, has_claude),
+            "proxy": os.environ.get("ULTRON_PROXY", ""),
             "settings": self._settings,
             "voices": VOICES,
             "projects_dir": str(tools.PROJECTS_DIR),
@@ -161,6 +198,20 @@ class Api:
             if len(gkey) < 20 or " " in gkey:
                 return {"ok": False, "error": "That does not look like a Gemini API key. Copy the whole key from aistudio.google.com/apikey."}
             save_key(gkey, "GEMINI_API_KEY")
+        okey = (data.pop("openrouter_key", "") or "").strip().strip('"').strip("'")
+        if okey:
+            if not okey.startswith("sk-or-") or " " in okey:
+                return {"ok": False, "error": "That does not look like an OpenRouter key (it should start with sk-or-). Copy it from openrouter.ai/keys."}
+            save_key(okey, "OPENROUTER_API_KEY")
+        if "proxy" in data:
+            proxy = (data.pop("proxy") or "").strip()
+            if proxy and "://" not in proxy:
+                proxy = "http://" + proxy
+            if proxy and check_proxy(proxy):
+                return {"ok": False, "error": check_proxy(proxy)}
+            if proxy != os.environ.get("ULTRON_PROXY", ""):
+                save_key(proxy, "ULTRON_PROXY")
+                apply_proxy(proxy)
         tkey = (data.pop("telegram_token", "") or "").strip().strip('"').strip("'")
         if tkey:
             import re
@@ -402,6 +453,7 @@ class Api:
     def open_key_page(self, which: str = "claude"):
         import webbrowser
         webbrowser.open({"gemini": "https://aistudio.google.com/apikey",
+                         "openrouter": "https://openrouter.ai/keys",
                          "telegram": "https://t.me/BotFather"}.get(which, "https://console.anthropic.com/settings/keys"))
         return True
 

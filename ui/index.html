@@ -87,6 +87,7 @@
     <label>Brain</label>
     <select id="provider">
       <option value="gemini">Google Gemini (FREE)</option>
+      <option value="openrouter">OpenRouter free models (works in Russia)</option>
       <option value="claude">Anthropic Claude (paid, strongest)</option>
     </select>
 
@@ -96,12 +97,24 @@
       <div class="small">Free key: <a href="#" id="getGeminiKey">aistudio.google.com/apikey</a> (sign in with Google, click "Create API key"). Free tier: Google may use your chats to improve its products.</div>
     </div>
 
+    <div id="openrouterBox">
+      <label>OpenRouter API key (free) <span id="okeyState" class="pill"></span></label>
+      <input type="password" id="openrouterKey" placeholder="Paste your OpenRouter key here (starts with sk-or-)" autocomplete="off" spellcheck="false">
+      <div class="small">Free key: <a href="#" id="getOrKey">openrouter.ai/keys</a> (sign up, click "Create API Key"). Free models have a daily limit and are weaker than Gemini. Ultron picks a free model by itself.</div>
+      <label>OpenRouter model (optional)</label>
+      <input type="text" id="openrouterModel" placeholder="Empty = Ultron chooses a free model (for example z-ai/glm-5.3:free)" autocomplete="off" spellcheck="false">
+    </div>
+
     <div id="claudeBox">
       <label>Anthropic API key <span id="keyState" class="pill"></span></label>
       <input type="password" id="apiKey" placeholder="Paste your key here (starts with sk-ant-)" autocomplete="off" spellcheck="false">
       <div class="small">Get one at <a href="#" id="getKey">console.anthropic.com</a> (needs credit in Billing).</div>
     </div>
     <div class="small">Keys are saved only on this PC, in the <code>.env</code> file next to the app.</div>
+
+    <label>Proxy / VPN port (optional) <span id="proxyState" class="pill"></span></label>
+    <input type="text" id="proxy" placeholder="Empty = no proxy. Example: http://127.0.0.1:10809 or socks5://127.0.0.1:10808" autocomplete="off" spellcheck="false">
+    <div class="small">For countries where Gemini is blocked: Ultron's own requests go through this proxy (the rest of the PC is not touched). Take the address and port from your VPN app (v2rayN, Hiddify, Clash...). Clear the field and SAVE to turn it off.</div>
 
     <div class="row">
       <div>

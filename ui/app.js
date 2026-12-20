@@ -119,9 +119,9 @@ async function send(text) {
   text = (text ?? input.value).trim();
   if ((!text && !files.length) || busy) return;
   if (!state.has_key) {
-    ultron.error(state.settings.provider === "gemini"
-      ? "No Gemini key yet. Open SETTINGS and paste your free Gemini API key first."
-      : "No Anthropic key yet. Open SETTINGS and paste your Anthropic API key first.");
+    ultron.error({ gemini: "No Gemini key yet. Open SETTINGS and paste your free Gemini API key first.",
+                   openrouter: "No OpenRouter key yet. Open SETTINGS and paste your free OpenRouter key first." }[state.settings.provider]
+      || "No Anthropic key yet. Open SETTINGS and paste your Anthropic API key first.");
     openSettings(); return;
   }
   input.value = ""; autosize();
@@ -225,10 +225,14 @@ function fillSettings() {
   $("language").value = s.language ?? "en";
   $("effort").value = s.effort;
   $("confirmMode").value = s.confirm || "always";
-  $("apiKey").value = ""; $("geminiKey").value = "";
+  $("apiKey").value = ""; $("geminiKey").value = ""; $("openrouterKey").value = "";
+  $("openrouterModel").value = s.openrouter_model || "";
+  $("proxy").value = state.proxy || "";
   $("provider").value = s.provider || "gemini";
   const pill = (el, ok) => { el.textContent = ok ? "SAVED ✓" : "NOT SET"; el.className = "pill " + (ok ? "ok" : "no"); };
   pill($("keyState"), state.has_claude_key); pill($("gkeyState"), state.has_gemini_key);
+  pill($("okeyState"), state.has_openrouter_key);
+  $("proxyState").textContent = state.proxy ? "ON" : "OFF"; $("proxyState").className = "pill " + (state.proxy ? "ok" : "no");
   showProviderBox();
   fillPhone();
   $("settingsErr").textContent = "";
@@ -254,16 +258,19 @@ setInterval(async () => {  // keep the phone status fresh while settings are ope
   const s = await api.get_state(); state.phone = s.phone; fillPhone();
 }, 3000);
 function showProviderBox() {
-  const g = $("provider").value === "gemini";
-  $("geminiBox").classList.toggle("hidden", !g); $("claudeBox").classList.toggle("hidden", g);
+  const p = $("provider").value;
+  $("geminiBox").classList.toggle("hidden", p !== "gemini");
+  $("openrouterBox").classList.toggle("hidden", p !== "openrouter");
+  $("claudeBox").classList.toggle("hidden", p !== "claude");
 }
 function openSettings() {
   fillSettings(); $("settings").classList.remove("hidden");
-  ($("provider").value === "gemini" ? $("geminiKey") : $("apiKey")).focus();
+  ({ gemini: $("geminiKey"), openrouter: $("openrouterKey") }[$("provider").value] || $("apiKey")).focus();
 }
 function collect() {
   return {
-    api_key: $("apiKey").value, gemini_key: $("geminiKey").value, provider: $("provider").value, voice: $("voice").value, robot: parseFloat($("robot").value),
+    api_key: $("apiKey").value, gemini_key: $("geminiKey").value, openrouter_key: $("openrouterKey").value,
+    openrouter_model: $("openrouterModel").value.trim(), proxy: $("proxy").value.trim(), provider: $("provider").value, voice: $("voice").value, robot: parseFloat($("robot").value),
     depth: parseInt($("depth").value), speak: $("speak").value === "1", language: $("language").value, effort: $("effort").value, voice_engine: $("voiceEngine").value, confirm: $("confirmMode").value, telegram_token: $("telegramToken").value,
   };
 }
@@ -272,6 +279,7 @@ $("depth").oninput = () => { $("depthVal").textContent = "-" + $("depth").value 
 $("btnSettings").onclick = openSettings;
 $("btnCancel").onclick = () => $("settings").classList.add("hidden");
 $("getKey").onclick = (e) => { e.preventDefault(); api.open_key_page("claude"); };
+$("getOrKey").onclick = (e) => { e.preventDefault(); api.open_key_page("openrouter"); };
 $("getGeminiKey").onclick = (e) => { e.preventDefault(); api.open_key_page("gemini"); };
 $("provider").onchange = showProviderBox;
 $("botLink").onclick = (e) => { e.preventDefault(); if (e.target.dataset.bot) api.open_bot(e.target.dataset.bot); };
@@ -314,5 +322,5 @@ window.addEventListener("pywebviewready", async () => {
 });
 
 function updateBrainLabel() {
-  $("brainLabel").textContent = "BRAIN: " + (state.settings.provider === "claude" ? "CLAUDE" : "GEMINI (FREE)");
+  $("brainLabel").textContent = "BRAIN: " + ({ claude: "CLAUDE", openrouter: "OPENROUTER (FREE)" }[state.settings.provider] || "GEMINI (FREE)");
 }
