@@ -56,6 +56,8 @@
     <div class="title"><span class="slash">//</span> COMMS CHANNEL <span id="brainLabel" class="brain"></span></div>
     <div class="actions">
       <button class="icon" id="btnNew" title="New conversation">＋ NEW</button>
+      <button class="icon" id="btnLink" title="Connect your iPhone / Android (chat, screen, camera hand control)">📱 LINK</button>
+      <button class="icon" id="btnHolo" title="3D hologram you move with your hand">⬡ 3D</button>
       <button class="icon" id="btnProjects" title="Open the Ultron Projects folder">▤ PROJECTS</button>
       <button class="icon" id="btnSettings" title="Settings and API key">⚙ SETTINGS</button>
     </div>
@@ -207,8 +209,45 @@
   </div>
 </div>
 
+<div class="modal hidden" id="link">
+  <div class="card link-card">
+    <h2>📱 ULTRON LINK</h2>
+    <p class="hint">Connect your <b>iPhone or Android</b>: chat with Ultron, see the PC screen, and use the
+      <b>phone camera</b> to move the mouse and 3D objects with your hand. Phone and PC must be on the <b>same Wi-Fi</b>.</p>
+    <div class="link-body">
+      <div class="qr"><img id="linkQr" alt=""><div class="scan"></div></div>
+      <ol class="steps">
+        <li>Open the <b>Camera</b> on the iPhone and point it at the code. Tap the link.</li>
+        <li>Safari says <i>"not private"</i> (the PC made its own certificate): tap <b>Show Details → visit this website</b>.</li>
+        <li>On the PC, if Windows asks about the firewall, click <b>Allow</b>.</li>
+        <li>Tip: in Safari tap <b>Share → Add to Home Screen</b> to get an Ultron app icon.</li>
+      </ol>
+    </div>
+    <div class="link-url"><span id="linkUrl"></span></div>
+    <div class="link-status"><span id="linkPhones" class="pill">NO PHONE</span><span id="linkAssets" class="pill"></span></div>
+    <div class="buttons">
+      <button id="linkNew" title="The old QR code stops working">↻ NEW CODE</button>
+      <button id="linkHolo">⬡ OPEN 3D HOLOGRAM</button>
+      <button class="primary" id="linkClose">CLOSE</button>
+    </div>
+  </div>
+</div>
+
+<div class="holo hidden" id="holo">
+  <div id="holoStage"></div>
+  <div class="holo-top">
+    <span class="holo-title">⬡ HOLOGRAM</span><span id="holoState" class="holo-state"></span>
+    <span class="holo-btns"><button id="holoAdd">＋ OBJECT</button><button id="holoReset">RESET</button><button id="holoClose">✕ CLOSE</button></span>
+  </div>
+  <div class="holo-help">Phone → <b>HANDS</b> → <b>3D HOLOGRAM</b>. <b>Pinch</b> = grab · move &amp; <b>turn your hand</b> = rotate · <b>both hands pinch</b> = resize · mouse drag = spin · wheel = zoom · Esc = close</div>
+  <div id="holoMsg" class="holo-msg"></div>
+</div>
+
+<div class="ctl-frame" id="ctlFrame"><span>ULTRON HAS CONTROL · move the mouse to the TOP-LEFT corner to stop</span></div>
+
 <script src="fx.js"></script>
 <script src="app.js"></script>
 <script src="protect.js"></script>
+<script src="holo.js"></script>
 </body>
 </html>

@@ -98,6 +98,7 @@ def check_stop():
     pt = wintypes.POINT()
     user32.GetCursorPos(ctypes.byref(pt))
     if pt.x <= 2 and pt.y <= 2:
+        release_all()
         raise Stopped("STOPPED: the user moved the mouse into the top-left corner to stop Ultron's control.")
 
 
@@ -195,8 +196,61 @@ def hold(combo: str, seconds: float):
         _send(*[_key(v, flags=KEYUP) for v in reversed(vks)])
 
 
-def screenshot(max_side: int = 1280) -> tuple[bytes, int, int]:
-    """PNG of the main screen with a red ring where the mouse is."""
+# ---------------------------------------------------------------- game controls
+HELD_KEYS: set[int] = set()
+HELD_BUTTONS: set[str] = set()
+_BTN = {"left": (LDOWN, LUP), "right": (RDOWN, RUP), "middle": (MDOWN, MUP)}
+
+
+def key_down(combo: str):
+    """Press keys and KEEP them down (e.g. keep running with 'w' while looking around)."""
+    check_stop()
+    vks = _vks(combo)
+    _send(*[_key(v) for v in vks])
+    HELD_KEYS.update(vks)
+
+
+def key_up(combo: str):
+    vks = _vks(combo)
+    _send(*[_key(v, flags=KEYUP) for v in reversed(vks)])
+    HELD_KEYS.difference_update(vks)
+
+
+def button_down(button: str = "left"):
+    check_stop()
+    _send(_mouse(_BTN.get(button, _BTN["left"])[0]))
+    HELD_BUTTONS.add(button)
+
+
+def button_up(button: str = "left"):
+    _send(_mouse(_BTN.get(button, _BTN["left"])[1]))
+    HELD_BUTTONS.discard(button)
+
+
+def look(dx: float, dy: float, seconds: float = 0.25):
+    """Relative mouse movement in small steps: turns the camera in 3D games (they ignore jumps)."""
+    check_stop()
+    steps = max(1, int(max(0.02, min(float(seconds), 3.0)) / 0.01))
+    done_x = done_y = 0
+    for k in range(1, steps + 1):
+        tx, ty = int(round(dx * k / steps)), int(round(dy * k / steps))
+        _send(_mouse(MOVE, tx - done_x, ty - done_y))
+        done_x, done_y = tx, ty
+        time.sleep(0.01)
+
+
+def release_all():
+    """Let go of every key and mouse button Ultron is holding."""
+    for v in list(HELD_KEYS):
+        _send(_key(v, flags=KEYUP))
+    HELD_KEYS.clear()
+    for b in list(HELD_BUTTONS):
+        _send(_mouse(_BTN[b][1]))
+    HELD_BUTTONS.clear()
+
+
+def screenshot(max_side: int = 1280, fmt: str = "JPEG") -> tuple[bytes, int, int]:
+    """JPEG (or PNG) of the main screen with a red ring where the mouse is."""
     from PIL import ImageDraw, ImageGrab
     img = ImageGrab.grab(all_screens=False).convert("RGB")
     cx, cy = cursor()
@@ -206,5 +260,8 @@ def screenshot(max_side: int = 1280) -> tuple[bytes, int, int]:
     d.ellipse([x - r, y - r, x + r, y + r], outline=(255, 0, 0), width=3)
     img.thumbnail((max_side, max_side))
     buf = BytesIO()
-    img.save(buf, "PNG")
+    if fmt == "PNG":
+        img.save(buf, "PNG")
+    else:
+        img.save(buf, "JPEG", quality=80)
     return buf.getvalue(), img.width, img.height

@@ -91,7 +91,7 @@ class PhoneLink:
         try:
             self._http.post(f"https://api.telegram.org/bot{self.token}/sendPhoto",
                             data={"chat_id": str(self.chat), "caption": caption[:1000]},
-                            files={"photo": ("screen.png", png, "image/png")}, timeout=60)
+                            files={"photo": ("screen.jpg", png, "image/jpeg")}, timeout=60)
         except Exception as e:
             print("phone photo failed:", e)
 

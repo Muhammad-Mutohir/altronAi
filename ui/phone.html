@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<!-- Ultron Link: the page the user's iPhone/Android opens from the QR code (served by ultron/remote.py) -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#050608">
+<title>ULTRON LINK</title>
+<style>
+  :root { --a:#ff2a2a; --glow:rgba(255,42,42,.45); --bg:#050608; --glass:rgba(16,19,26,.8);
+          --text:#e4e8ee; --muted:#6b7380; --ok:#34d399; --amber:#ffb02e;
+          --font:-apple-system, "SF Pro Display", "Segoe UI", sans-serif; --mono:ui-monospace, Menlo, monospace; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:var(--font); overflow:hidden; }
+  body { display:flex; flex-direction:column; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+         background:radial-gradient(ellipse at 50% -10%, rgba(255,42,42,.18), transparent 60%), var(--bg); }
+  header { display:flex; align-items:center; gap:10px; padding:12px 16px; }
+  .eye { width:26px; height:26px; border-radius:50%; background:radial-gradient(circle, #fff 0 12%, var(--a) 35%, transparent 70%);
+         box-shadow:0 0 18px var(--glow); animation:pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform:scale(.82); opacity:.75 } }
+  h1 { margin:0; font-size:17px; letter-spacing:.32em; font-weight:700; }
+  #dot { margin-left:auto; font:11px var(--mono); color:var(--muted); letter-spacing:.1em; }
+  #dot.on { color:var(--ok); }
+  main { flex:1; position:relative; overflow:hidden; }
+  section { position:absolute; inset:0; display:none; flex-direction:column; }
+  section.on { display:flex; }
+  nav { display:flex; gap:6px; padding:8px 12px 10px; }
+  nav button { flex:1; padding:12px 0; border:1px solid rgba(255,255,255,.08); border-radius:12px; background:var(--glass);
+               color:var(--muted); font:600 12px var(--font); letter-spacing:.18em; }
+  nav button.on { color:#fff; border-color:var(--a); box-shadow:0 0 14px var(--glow) inset; }
+  /* chat */
+  #log { flex:1; overflow-y:auto; padding:8px 14px; display:flex; flex-direction:column; gap:10px; }
+  .m { max-width:86%; padding:10px 13px; border-radius:14px; line-height:1.4; font-size:15px; white-space:pre-wrap; word-wrap:break-word; }
+  .m.me { align-self:flex-end; background:rgba(255,42,42,.16); border:1px solid rgba(255,42,42,.35); }
+  .m.u { align-self:flex-start; background:var(--glass); border:1px solid rgba(255,255,255,.07); }
+  .m.wait { color:var(--muted); font-style:italic; }
+  form { display:flex; gap:8px; padding:8px 12px; }
+  input { flex:1; padding:13px 14px; border-radius:12px; border:1px solid rgba(255,255,255,.1); background:#0b0d12;
+          color:var(--text); font:16px var(--font); outline:none; }
+  input:focus { border-color:var(--a); }
+  .btn { padding:0 18px; border:0; border-radius:12px; background:var(--a); color:#fff; font:700 13px var(--font); letter-spacing:.12em; }
+  .btn.ghost { background:var(--glass); border:1px solid rgba(255,255,255,.12); }
+  /* screen */
+  #shot { flex:1; display:flex; align-items:center; justify-content:center; padding:10px; }
+  #shot img { max-width:100%; max-height:100%; border-radius:10px; border:1px solid rgba(255,42,42,.35); box-shadow:0 0 30px rgba(255,42,42,.15); }
+  .row { display:flex; gap:8px; padding:8px 12px; }
+  .row .btn { flex:1; padding:14px 0; }
+  /* hands */
+  #stage { position:relative; flex:1; overflow:hidden; background:#000; }
+  #stage video, #stage canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  #stage video { opacity:.45; filter:saturate(.3) contrast(1.1); }
+  #stage.mirror video, #stage.mirror canvas { transform:scaleX(-1); }
+  #hint { position:absolute; left:12px; right:12px; bottom:12px; padding:10px 12px; border-radius:12px; background:rgba(0,0,0,.6);
+          font-size:13px; line-height:1.45; color:#cfd5dd; backdrop-filter:blur(6px); }
+  #hint b { color:var(--a); }
+  #big { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px;
+         text-align:center; padding:24px; color:var(--muted); font-size:14px; }
+  #big .btn { padding:16px 28px; font-size:15px; }
+  .seg { display:flex; flex:1; border:1px solid rgba(255,255,255,.1); border-radius:12px; overflow:hidden; }
+  .seg button { flex:1; padding:13px 0; border:0; background:var(--glass); color:var(--muted); font:600 12px var(--font); letter-spacing:.12em; }
+  .seg button.on { background:var(--a); color:#fff; }
+  #fps { position:absolute; top:10px; right:12px; font:11px var(--mono); color:var(--ok); }
+  #state { position:absolute; top:10px; left:12px; font:600 12px var(--mono); letter-spacing:.14em; color:#fff; text-shadow:0 0 8px var(--a); }
+</style>
+</head>
+<body>
+<header><div class="eye"></div><h1>ULTRON</h1><span id="dot">CONNECTING…</span></header>
+<main>
+  <section id="tab-chat" class="on">
+    <div id="log"><div class="m u">Ultron Link online. Give me an order, creator.</div></div>
+    <form id="form"><input id="text" placeholder="Command Ultron…" autocomplete="off" enterkeyhint="send"><button class="btn">SEND</button></form>
+  </section>
+  <section id="tab-screen">
+    <div id="shot"><span style="color:var(--muted)">Tap REFRESH to see the PC screen.</span></div>
+    <div class="row"><button class="btn ghost" id="auto">AUTO: OFF</button><button class="btn" id="refresh">REFRESH</button></div>
+  </section>
+  <section id="tab-hands">
+    <div id="stage" class="mirror">
+      <video id="cam" playsinline muted></video><canvas id="draw"></canvas>
+      <div id="state"></div><div id="fps"></div>
+      <div id="big"><div>Use this phone's camera to control the PC with your hand.</div>
+        <button class="btn" id="startCam">START CAMERA</button><div id="loadMsg"></div></div>
+      <div id="hint"></div>
+    </div>
+    <div class="row">
+      <div class="seg"><button id="mMouse" class="on">MOUSE</button><button id="mScene">3D HOLOGRAM</button></div>
+      <button class="btn ghost" id="flip" style="flex:0 0 64px">⟲</button>
+    </div>
+  </section>
+</main>
+<nav><button data-t="chat" class="on">CHAT</button><button data-t="screen">SCREEN</button><button data-t="hands">HANDS</button></nav>
+
+<script type="module">
+const key = new URLSearchParams(location.search).get("k") || "";
+const $ = (id) => document.getElementById(id);
+let ws, mode = "mouse", facing = "user";
+
+// ---------------------------------------------------------------- connection
+function connect() {
+  ws = new WebSocket(`wss://${location.host}/ws?k=${encodeURIComponent(key)}`);
+  ws.onopen = () => { $("dot").textContent = "LINKED"; $("dot").className = "on"; };
+  ws.onclose = () => { $("dot").textContent = "OFFLINE"; $("dot").className = ""; setTimeout(connect, 1500); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "reply") { const w = document.querySelector(".m.wait"); if (w) w.remove(); add(m.text || "(done)", "u"); }
+    if (m.t === "screen") $("shot").innerHTML = `<img src="data:image/jpeg;base64,${m.jpg}">`;
+  };
+}
+const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+connect();
+
+// ---------------------------------------------------------------- tabs
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll("section").forEach((s) => s.classList.toggle("on", s.id === "tab-" + b.dataset.t));
+  if (b.dataset.t === "screen") send({ t: "screen" });
+});
+
+// ---------------------------------------------------------------- chat
+function add(text, who) { const d = document.createElement("div"); d.className = "m " + who; d.textContent = text;
+  $("log").appendChild(d); $("log").scrollTop = 1e9; return d; }
+$("form").onsubmit = (e) => { e.preventDefault(); const t = $("text").value.trim(); if (!t) return;
+  add(t, "me"); add("Ultron is working…", "u wait"); send({ t: "chat", text: t }); $("text").value = ""; };
+
+// ---------------------------------------------------------------- screen
+let autoTimer = null;
+$("refresh").onclick = () => send({ t: "screen" });
+$("auto").onclick = () => { if (autoTimer) { clearInterval(autoTimer); autoTimer = null; $("auto").textContent = "AUTO: OFF"; }
+  else { autoTimer = setInterval(() => send({ t: "screen" }), 1500); $("auto").textContent = "AUTO: ON"; } };
+
+// ---------------------------------------------------------------- hands
+const HINTS = {
+  mouse: "<b>Move your hand</b> = move the PC mouse · <b>pinch thumb + index</b> = hold left button (grab, drag, rotate 3D models) · <b>pinch thumb + middle</b> = right button · take the hand away = let go.",
+  scene: "<b>Pinch</b> an object to grab it, move and <b>turn your hand</b> to rotate it · <b>pinch with both hands</b> and pull apart = make it bigger · open hand = release. Look at the PC window.",
+};
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function setMode(m) { mode = m; $("mMouse").classList.toggle("on", m === "mouse"); $("mScene").classList.toggle("on", m === "scene"); $("hint").innerHTML = HINTS[m]; }
+$("mMouse").onclick = () => setMode("mouse"); $("mScene").onclick = () => setMode("scene"); setMode("mouse");
+
+let landmarker = null, stream = null, running = false;
+async function loadModel() {
+  $("loadMsg").textContent = "Loading hand tracking (first time ~10 MB)…";
+  const vision = await import("/web/vision_bundle.mjs");
+  const files = await vision.FilesetResolver.forVisionTasks("/web/wasm");
+  const opts = (delegate) => ({ baseOptions: { modelAssetPath: "/web/hand_landmarker.task", delegate },
+    runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: .55, minTrackingConfidence: .5 });
+  try { landmarker = await vision.HandLandmarker.createFromOptions(files, opts("GPU")); }
+  catch (e) { landmarker = await vision.HandLandmarker.createFromOptions(files, opts("CPU")); }
+}
+async function startCam() {
+  try {
+    if (!landmarker) await loadModel();
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } } });
+    const v = $("cam"); v.srcObject = stream; await v.play();
+    $("stage").classList.toggle("mirror", facing === "user");
+    $("big").style.display = "none";
+    if (!running) { running = true; requestAnimationFrame(loop); }
+  } catch (e) {
+    $("loadMsg").innerHTML = "Camera / tracking failed: " + (e.message || e) +
+      "<br>On iPhone: Settings → Safari → Camera → Allow. The page must be opened from the QR code (https).";
+  }
+}
+$("startCam").onclick = startCam;
+$("flip").onclick = () => { facing = facing === "user" ? "environment" : "user"; if (stream) startCam(); };
+
+let last = -1, frames = 0, fpsT = performance.now(), sendT = 0;
+function loop() {
+  const v = $("cam"), c = $("draw"), g = c.getContext("2d");
+  if (v.readyState >= 2 && v.currentTime !== last) {
+    last = v.currentTime;
+    const res = landmarker.detectForVideo(v, performance.now());
+    if (c.width !== v.videoWidth) { c.width = v.videoWidth; c.height = v.videoHeight; }
+    g.clearRect(0, 0, c.width, c.height);
+    const hands = (res.landmarks || []).map((lm, i) => {
+      draw(g, lm, c.width, c.height);
+      // front camera is a mirror: flip x so moving the hand right moves things right
+      const pts = lm.map((p) => [facing === "user" ? 1 - p.x : p.x, p.y, p.z]);
+      const side = (res.handednesses?.[i]?.[0]?.categoryName) || "";
+      return { lm: pts.map((p) => p.map((n) => Math.round(n * 1e4) / 1e4)), side };
+    });
+    const now = performance.now();
+    if (now - sendT > 30) { sendT = now; send({ t: "hands", mode, hands }); }
+    $("state").textContent = hands.length ? (pinch(hands[0].lm) ? "● GRAB" : "○ TRACKING") + (hands.length > 1 ? " ×2" : "") : "NO HAND";
+    frames++;
+    if (now - fpsT > 1000) { $("fps").textContent = frames + " FPS"; frames = 0; fpsT = now; }
+  }
+  requestAnimationFrame(loop);
+}
+function pinch(lm) { const d = (a, b) => Math.hypot(lm[a][0] - lm[b][0], lm[a][1] - lm[b][1]); return d(4, 8) / (d(0, 9) || 1e-3) < .33; }
+function draw(g, lm, w, h) {
+  g.lineWidth = 3; g.strokeStyle = "rgba(255,60,60,.9)"; g.shadowColor = "#ff2a2a"; g.shadowBlur = 12;
+  g.beginPath(); for (const [a, b] of BONES) { g.moveTo(lm[a].x * w, lm[a].y * h); g.lineTo(lm[b].x * w, lm[b].y * h); } g.stroke();
+  g.fillStyle = "#fff"; for (const p of lm) { g.beginPath(); g.arc(p.x * w, p.y * h, 3.5, 0, 7); g.fill(); }
+  g.shadowBlur = 0;
+}
+</script>
+</body>
+</html>

@@ -126,3 +126,25 @@ UNINSTALL
   voices, models, settings, keys, memory), autostart, temp files, and Python if Ultron
   installed it. Python that was there before, WebView2 and Visual C++ runtime stay,
   because other programs use them.
+
+==================================================================
+ IPHONE / ANDROID LINK + HAND CONTROL WITH THE PHONE CAMERA
+==================================================================
+1. Phone and PC on the same Wi-Fi. In Ultron click "📱 LINK".
+2. Point the iPhone Camera at the QR code and tap the link.
+3. Safari says "This connection is not private" (the PC made its own
+   certificate): tap Show Details -> visit this website.
+4. If Windows asks about the firewall: click Allow (Private networks).
+5. On the phone: CHAT = give orders, SCREEN = see the PC,
+   HANDS = START CAMERA, then:
+   * MOUSE: your hand moves the PC mouse. Pinch thumb + index = hold
+     the left button (drag / rotate 3D models in any 3D program),
+     pinch thumb + middle = right button. Hand away = let go.
+   * 3D HOLOGRAM: click "⬡ 3D" in Ultron. Pinch an object to grab it,
+     turn your hand to rotate it, pinch with both hands to resize.
+"↻ NEW CODE" makes the old QR code stop working.
+
+GAMES: Ultron now plays with fast key combos (game_actions), keeps
+movement keys held while he thinks and turns the camera in 3D games.
+A red frame shows while he controls the mouse/keyboard. Stop him any
+time: move the mouse into the TOP-LEFT corner of the screen.

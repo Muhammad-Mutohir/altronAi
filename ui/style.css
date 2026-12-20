@@ -285,3 +285,44 @@ textarea { flex: 1; resize: none; background: transparent; color: var(--text); b
 .pp-hint { margin-top: 14px; font-size: 11px; color: var(--muted); }
 .protect.locked .pp-shield { animation: ppbeat .8s ease-in-out infinite; }
 .protect.locked .pp-box { border-color: #ff2a2a; }
+
+/* ---------------------------------------------------------------- Ultron Link (phone) */
+.link-card { width: min(720px, 94vw); }
+.link-body { display: flex; gap: 22px; align-items: center; margin: 10px 0 6px; }
+.qr { position: relative; flex: 0 0 210px; height: 210px; padding: 8px; background: #07080b;
+      border: 1px solid rgba(var(--accent), .45); box-shadow: 0 0 30px rgba(var(--accent), .18) inset, 0 0 24px rgba(var(--accent), .15); }
+.qr img { width: 100%; height: 100%; image-rendering: pixelated; }
+.qr .scan { position: absolute; left: 6px; right: 6px; height: 2px; top: 8px; background: var(--a);
+            box-shadow: 0 0 12px var(--a); animation: qrscan 2.6s ease-in-out infinite; }
+@keyframes qrscan { 50% { top: calc(100% - 10px); } }
+.steps { margin: 0; padding-left: 18px; color: var(--steel); font-size: 13px; line-height: 1.55; }
+.steps li { margin-bottom: 6px; } .steps b { color: var(--text); }
+.link-url { font: 12px var(--mono); color: var(--muted); word-break: break-all; margin: 8px 0; user-select: text; }
+.link-status { display: flex; gap: 8px; margin-bottom: 6px; }
+.pill.on { color: var(--ok); border-color: rgba(52, 211, 153, .5); }
+
+/* ---------------------------------------------------------------- 3D hologram */
+.holo { position: fixed; inset: 0; z-index: 60; background: radial-gradient(ellipse at 50% 40%, rgba(var(--accent), .14), transparent 65%), #040507; }
+.holo.hidden { display: none; }
+#holoStage { position: absolute; inset: 0; }
+#holoStage canvas { display: block; cursor: grab; }
+.holo-top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 14px; padding: 14px 18px;
+            background: linear-gradient(rgba(0,0,0,.6), transparent); font: 600 12px var(--font); letter-spacing: .2em; }
+.holo-title { color: var(--a); text-shadow: 0 0 10px var(--a-glow); }
+.holo-state { color: var(--muted); font-family: var(--mono); letter-spacing: .08em; white-space: nowrap; }
+.holo-state.live { color: var(--ok); }
+.holo-btns { margin-left: auto; display: flex; gap: 8px; }
+.holo-btns button { background: var(--glass2); border: 1px solid var(--line); color: var(--text); padding: 8px 14px; font: 600 11px var(--font); letter-spacing: .14em; cursor: pointer; }
+.holo-btns button:hover { border-color: var(--a); }
+.holo-help { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 10px 16px; background: var(--glass);
+             border: 1px solid var(--line); font-size: 12.5px; color: var(--steel); white-space: nowrap; backdrop-filter: blur(8px); }
+.holo-help b { color: var(--text); }
+.holo-msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: var(--amber); font-size: 14px; text-align: center; max-width: 520px; }
+
+/* ---------------------------------------------------------------- "Ultron has control" frame */
+.ctl-frame { position: fixed; inset: 0; z-index: 55; pointer-events: none; opacity: 0; transition: opacity .3s;
+             border: 2px solid var(--a); box-shadow: inset 0 0 40px rgba(var(--accent), .35); animation: ctlpulse 1.2s ease-in-out infinite; }
+.ctl-frame span { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); padding: 4px 12px; background: var(--a); color: #fff;
+                  font: 700 10.5px var(--font); letter-spacing: .18em; }
+body.controlling .ctl-frame { opacity: 1; }
+@keyframes ctlpulse { 50% { box-shadow: inset 0 0 18px rgba(var(--accent), .2); } }

@@ -25,7 +25,8 @@ from ultron.brain import Brain  # noqa: E402
 from ultron.gemini_brain import GeminiBrain  # noqa: E402
 from ultron.listener import AlwaysListener  # noqa: E402
 from ultron.openrouter_brain import OpenRouterBrain  # noqa: E402
-from ultron.protect import Protocol  # noqa: E402
+from ultron.protect import Protocol
+from ultron.remote import Remote  # noqa: E402
 from ultron.phone import PhoneLink, watch_health  # noqa: E402
 from ultron.voice import DEFAULT_VOICE, VOICES, Ears, Voice  # noqa: E402
 
@@ -75,6 +76,15 @@ def check_proxy(url: str) -> str:
 
 
 apply_proxy(os.environ.get("ULTRON_PROXY", ""))
+
+
+def _release_keys():
+    """Never leave a game key or mouse button stuck down after a task."""
+    try:
+        from ultron import control
+        control.release_all()
+    except Exception as e:
+        print("release keys failed:", e)
 
 
 def save_key(key: str, name: str = "ANTHROPIC_API_KEY"):
@@ -158,6 +168,9 @@ class Api:
         self._ui.phone = self._phone
         self._protect = Protocol(self._settings, self._save_settings_file, self._ui._js, self._phone)
         self._phone.on_protect = self._protect_cmd
+        self._link = Remote(self._settings, self._save_settings_file,
+                            lambda text: self._phone_message(text, []),
+                            lambda kind, n: self._ui._js("linkPhones", n))
         tools.PHONE["send"] = lambda text: self._phone.send("🔴 Ultron: " + text)
 
     # --- state & settings -------------------------------------------
@@ -269,6 +282,7 @@ class Api:
                 tools.CONTROL["granted"] = False
                 reply = self._brain.chat(text, items)
         finally:
+            _release_keys()
             self._ui._js("endReply")
             if not (reply and self._settings.get("speak", True)):
                 self._listener.hold(self._ptt)
@@ -289,9 +303,27 @@ class Api:
                 self._phone.send_photo(tools.LAST_SCREEN["png"])
             return reply or "Done (no text reply). If something failed, look at the PC window."
         finally:
+            _release_keys()
             self._ui.phone_turn = False
             self._ui._js("endReply")
             self._turn_lock.release()
+
+    # --- Ultron Link: iPhone/Android over Wi-Fi (chat, screen, camera hand control) ------
+    def link_info(self):
+        if not self._link.running():
+            self._link.start()
+            if not self._settings.get("link_on"):
+                self._settings["link_on"] = True
+                self._save_settings_file()
+            time.sleep(0.6)
+        try:
+            return self._link.info()
+        except Exception as e:
+            return {"url": "", "qr": "", "phones": 0, "assets": "failed", "error": str(e)}
+
+    def link_new_code(self):
+        self._link.new_token()
+        return True
 
     def unlink_phone(self):
         self._phone.unlink()
@@ -313,6 +345,7 @@ class Api:
         self._phone.send(text)
 
     def stop(self):
+        _release_keys()
         self._brain.cancel()
         self._ui.deny_all()
         self._voice.stop()
@@ -535,6 +568,8 @@ class Api:
             print("drag-and-drop not available:", e)
         threading.Thread(target=self._reminder_loop, daemon=True).start()
         self._phone.start()
+        if self._settings.get("link_on"):
+            self._link.start()
         self._protect.resume()
         threading.Thread(target=watch_health, args=(self._alert,), daemon=True).start()
         self._prewarm()

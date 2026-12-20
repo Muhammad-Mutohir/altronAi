@@ -444,7 +444,7 @@ def _shot(text: str) -> dict:
     cx, cy = control.cursor()
     return {"text": f"{text} Screenshot of the main screen attached ({w}x{h} px). "
                     f"Mouse (red ring) is at x={cx}, y={cy} on the 0-1000 scale.",
-            "image": png, "mime": "image/png"}
+            "image": png, "mime": "image/jpeg"}
 
 
 def take_screenshot_run(inp: dict):
@@ -494,6 +494,67 @@ def computer_wait_run(inp: dict):
 
 
 computer_drag_run = _control(lambda c, i: (c.drag(i["x1"], i["y1"], i["x2"], i["y2"]), "Dragged.")[1])
+
+
+GAME_DO = ("key", "hold", "down", "up", "click", "mouse_down", "mouse_up", "move", "look", "type", "wait", "scroll")
+
+
+def _game_actions(c, inp: dict) -> str:
+    """Run a fast burst of game inputs with NO screenshots in between (like a human combo)."""
+    steps = inp.get("steps") or []
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("steps must be a non-empty list")
+    done, start = [], time.time()
+    for n, st in enumerate(steps[:40], 1):
+        if time.time() - start > 20:
+            done.append("(stopped: burst longer than 20 s)")
+            break
+        do = str(st.get("do", "")).lower()
+        k, sec = str(st.get("keys", "")), float(st.get("seconds", 0.2) or 0.2)
+        if do == "key":
+            c.press(k)
+        elif do == "hold":
+            c.hold(k, sec)
+        elif do == "down":
+            c.key_down(k)
+        elif do == "up":
+            c.key_up(k)
+        elif do == "click":
+            if "x" in st and "y" in st:
+                c.click(st["x"], st["y"], st.get("button", "left"), bool(st.get("double")))
+            else:
+                c.button_down(st.get("button", "left")); time.sleep(0.04); c.button_up(st.get("button", "left"))
+        elif do == "mouse_down":
+            if "x" in st and "y" in st:
+                c.move(st["x"], st["y"])
+            c.button_down(st.get("button", "left"))
+        elif do == "mouse_up":
+            c.button_up(st.get("button", "left"))
+        elif do == "move":
+            c.move(st["x"], st["y"])
+        elif do == "look":
+            c.look(float(st.get("dx", 0)), float(st.get("dy", 0)), sec)
+        elif do == "type":
+            c.type_text(str(st.get("text", "")))
+        elif do == "wait":
+            time.sleep(max(0.0, min(sec, 5.0)))
+        elif do == "scroll":
+            c.scroll(st.get("x", 500), st.get("y", 500), int(st.get("amount", -3)))
+        else:
+            raise ValueError(f"step {n}: unknown 'do' {do!r}, use one of {', '.join(GAME_DO)}")
+        done.append(do)
+    held = len(c.HELD_KEYS) + len(c.HELD_BUTTONS)
+    return (f"Did {len(done)} steps in {time.time() - start:.1f} s: {', '.join(done)}."
+            + (f" Still HOLDING {held} key(s)/button(s) - send 'up' / 'mouse_up' to release." if held else ""))
+
+
+game_actions_run = _control(_game_actions)
+
+
+def release_keys_run(inp: dict) -> str:
+    from . import control
+    control.release_all()
+    return "Released every held key and mouse button."
 
 
 # ---------------------------------------------------------------- power & phone
@@ -737,6 +798,22 @@ TOOLS = {
         description="Move the mouse without clicking (hover, aim). 0-1000 coords. Returns a screenshot.",
         schema=_schema({"x": N, "y": N}, ["x", "y"]),
         check=control_check, run=computer_move_run, label="Mouse"),
+    "game_actions": dict(
+        description=("FAST burst of inputs for games, run back-to-back with NO screenshot in between (one "
+                     "screenshot at the end). steps = list of objects, each with 'do' = "
+                     "key {keys} | hold {keys, seconds} | down {keys} (keep holding, e.g. keep running) | "
+                     "up {keys} | click {x,y optional, button} | mouse_down/mouse_up {button, x,y optional} | "
+                     "move {x,y} (0-1000 absolute, for menus/cursor games) | look {dx, dy, seconds} "
+                     "(RELATIVE mouse in pixels: turns the camera in 3D/first-person games; ~300 = quarter turn, "
+                     "tune it) | type {text} | wait {seconds} | scroll {amount}. Up to 40 steps / 20 s. "
+                     "Keys put 'down' stay held across calls, so you can keep moving while you think."),
+        schema=_schema({"steps": {"type": "array", "items": {"type": "object", "properties": {
+            "do": S, "keys": S, "seconds": N, "x": N, "y": N, "dx": N, "dy": N, "button": S,
+            "text": S, "amount": N, "double": B}, "required": ["do"]}}}, ["steps"]),
+        check=control_check, run=game_actions_run, label="Game combo"),
+    "release_keys": dict(
+        description="Release every key and mouse button you are holding down (stop moving).",
+        schema=_schema({}, []), check=None, run=release_keys_run, label="Released keys"),
     "computer_wait": dict(
         description="Wait some seconds (max 30) for something to load or happen, then look at the screen again.",
         schema=_schema({"seconds": N}, ["seconds"]), check=None, run=computer_wait_run, label="Waiting"),
@@ -801,7 +878,11 @@ def validate(name: str, inp) -> str | None:
             or (t == "boolean" and isinstance(val, bool))
         if not ok:
             return f"field '{key}' must be a {t}"
-        if t == "array":
+        if t == "array" and name == "game_actions":
+            for n, item in enumerate(val, 1):
+                if not isinstance(item, dict) or str(item.get("do", "")).lower() not in GAME_DO:
+                    return f"step {n} needs 'do' = one of {', '.join(GAME_DO)}"
+        elif t == "array":
             for item in val:
                 if not isinstance(item, dict) or not isinstance(item.get("path"), str) \
                         or not isinstance(item.get("content"), str):

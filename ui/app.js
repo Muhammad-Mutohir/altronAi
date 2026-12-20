@@ -59,10 +59,15 @@ window.ultron = {
     scroll();
   },
   endReply() {
+    document.body.classList.remove("controlling");
     if (current) current.querySelector(".body").classList.remove("cursor");
     current = null; setBusy(false);
   },
   toolLine(label, detail) {
+    if (CONTROL_LABELS.includes(label)) {  // red frame while Ultron drives the mouse/keyboard
+      document.body.classList.add("controlling");
+      clearTimeout(ctlTimer); ctlTimer = setTimeout(() => document.body.classList.remove("controlling"), 4000);
+    }
     if (current) { current.querySelector(".body").classList.remove("cursor"); current = null; }
     const d = document.createElement("div");
     d.className = "toolline";
@@ -181,6 +186,28 @@ $("btnNew").onclick = async () => {
   add("sys", "SYSTEM", "Memory cleared. New conversation.");
 };
 $("btnProjects").onclick = () => api.open_projects_folder();
+
+// ---------------------------------------------------------------- Ultron Link (phone) + hologram
+const CONTROL_LABELS = ["Clicking", "Typing", "Key", "Scrolling", "Dragging", "Holding key", "Mouse", "Game combo"];
+let ctlTimer = 0, linkTimer = 0;
+async function fillLink() {
+  const i = await api.link_info();
+  if (!i) return;
+  $("linkQr").src = i.qr; $("linkUrl").textContent = i.url;
+  $("linkPhones").textContent = i.phones ? `● ${i.phones} PHONE LINKED` : "NO PHONE YET";
+  $("linkPhones").classList.toggle("on", i.phones > 0);
+  $("linkAssets").textContent = i.error ? "⚠ " + i.error
+    : { ready: "HAND TRACKING READY", downloading: "DOWNLOADING HAND TRACKING…", unknown: "PREPARING…", failed: "DOWNLOAD FAILED" }[i.assets] || "";
+}
+$("btnLink").onclick = async () => { $("link").classList.remove("hidden"); await fillLink(); clearInterval(linkTimer); linkTimer = setInterval(fillLink, 2000); };
+$("linkClose").onclick = () => { $("link").classList.add("hidden"); clearInterval(linkTimer); };
+$("linkNew").onclick = async () => { await api.link_new_code(); fillLink(); };
+$("linkHolo").onclick = () => { $("linkClose").onclick(); ultronHolo.show(); };
+$("btnHolo").onclick = async () => { await api.link_info(); ultronHolo.show(); };
+$("holoClose").onclick = () => ultronHolo.hide();
+$("holoAdd").onclick = () => ultronHolo.add();
+$("holoReset").onclick = () => ultronHolo.reset();
+ultron.linkPhones = (n) => { if (!$("link").classList.contains("hidden")) fillLink(); };
 
 // ---------------------------------------------------------------- microphone (push to talk)
 async function micDown() {
