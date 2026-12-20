@@ -1,6 +1,7 @@
-// Ultron chemistry lab: a virtual flask. Pick substances (mouse or hand via the phone camera),
-// mix them, heat them, spark them - and watch real textbook reactions happen (fizz, fire, colour,
-// precipitate, foam, explosions). Loaded by index.html; hands come from Ultron Link (127.0.0.1:8766).
+// Ultron 3D chemistry lab. Grab jars from holographic shelves (mouse, or your hand through the phone
+// camera), pour them into a 3D flask, heat it, spark it - and watch real textbook reactions happen in 3D
+// (fizz, fire, colour, precipitate, foam, explosions). Loaded by index.html; three.js and hand data come
+// from Ultron Link (127.0.0.1:8766).
 (function () {
   const LINK = "127.0.0.1:8766";
   // st: s = solid, l = liquid / solution, g = gas.  c = colour of the tile and of the substance
@@ -89,366 +90,425 @@
   ];
   const DISSOLVE = { CuSO4: "#1f7fff", KMnO4: "#8b1a8f", NaCl: null, KI: null, AgNO3: null, PbNO3: null, NaHCO3: null };
 
-  let cv, g, W = 0, H = 0, open = false, raf = 0, last = 0;
-  let contents = [], liquid = null, liquidTarget = null, level = 0, heat = false, shattered = false;
-  let info = null, history = [], particles = [], shake = 0, flash = 0, flashColor = "#fff", temp = 22, zap = 0, glowT = 0, glowColor = "#f60";
-  let layout = { tiles: [], buttons: [], beaker: null, shelf: null };
-  const ptr = { x: -99, y: -99, down: false, held: null, sx: 0, sy: 0, src: "mouse", hover: null };
-  let hands = [], lastHand = 0, handPinched = false, ws;
+  // =====================================================================================
+  // 3D lab (three.js). Everything you touch is a 3D object: jars on holographic shelves,
+  // an Erlenmeyer flask on a tripod over a burner, floating holo buttons.
+  // =====================================================================================
+  const $ = (id) => document.getElementById(id);
+  const ACTIONS = [["heat", "🔥 НАГРЕВ"], ["spark", "⚡ ИСКРА"], ["empty", "🧪 ВЫЛИТЬ"], ["ask", "✨ СПРОСИТЬ ULTRON"]];
+  let T = null, renderer, scene, camera, raycaster, raf = 0, open = false, last = 0;
+  const cam = { yaw: 0, pitch: 0.3, dist: 11, target: null, shake: 0 };
+  let FL, glass, rim, liquid, liquidMat, solids, gasGlow, flame, flaskLight, zapLine, handG, plane;
+  let addSys, normSys, liquidCol, liquidTgt, levelShown = 0;
+  const jars = [], panels = [], shards = [], rings = [];
 
-  // ---------------------------------------------------------------- chemistry
+  // ---------------------------------------------------------------- chemistry state
+  let contents = [], level = 0, heat = false, shattered = false, temp = 22, info = null, history = [];
+  let bubbleT = 0, bubbleRate = 0, foamT = 0, glowT = 0, glowColor = "#ff6a00", zapT = 0, flashA = 0;
+
   function phOf() {
     let acid = 0, base = 0;
     for (const id of contents) { const ph = S[id].ph; if (ph != null && ph < 7) acid = Math.max(acid, 7 - ph); if (ph != null && ph > 7) base = Math.max(base, ph - 7); }
     return contents.length ? Math.round((7 - acid + base) * 10) / 10 : null;
   }
   function add(id) {
-    if (shattered) { say("Колба разбита! Нажми «НОВАЯ КОЛБА»."); return; }
-    if (contents.length >= 6) { say("Колба полная. Нажми «ВЫЛИТЬ»."); return; }
+    if (shattered) { toast("Колба разбита! Нажми «НОВАЯ КОЛБА»."); return; }
+    if (contents.length >= 6) { toast("Колба полная. Нажми «ВЫЛИТЬ»."); return; }
     if (!contents.includes(id)) contents.push(id);
-    burst(beakerTop(), 14, S[id].c, "drop");
     if (S[id].st === "l") level = Math.min(1, level + 0.22);
-    if (S[id].st === "s" && level > 0 && DISSOLVE[id] !== undefined && DISSOLVE[id]) liquidTarget = DISSOLVE[id];
-    updateLiquid();
+    if (S[id].st === "s" && level > 0 && DISSOLVE[id]) setLiquid(DISSOLVE[id]);
+    if (!liquidTgt && S[id].st === "l") setLiquid(contents.includes("CuSO4") ? "#1f7fff" : contents.includes("KMnO4") ? "#8b1a8f" : S[id].c);
+    if (contents.includes("PHEN") && (phOf() || 7) > 8.2) setLiquid("#ff4fb8");
+    syncContents();
     react(null);
-  }
-  function updateLiquid() {
-    const l = contents.filter((id) => S[id].st === "l");
-    if (!l.length && level === 0) return;
-    if (contents.includes("PHEN") && (phOf() || 7) > 8.2) { liquidTarget = "#ff4fb8"; return; }
-    if (!liquidTarget || !liquid) {
-      const c = l.length ? S[l[l.length - 1]].c : "#7cc6ff";
-      liquidTarget = contents.includes("CuSO4") ? "#1f7fff" : contents.includes("KMnO4") ? "#8b1a8f" : c;
-    }
   }
   function react(trigger) {
     for (const rule of R) {
       if (!rule.r.every((id) => contents.includes(id))) continue;
       const need = rule.need;
-      const ok = !need || (need === "heat" && heat) || (need === "spark" && trigger === "spark") ||
-                 (need === "fire" && (heat || trigger === "spark"));
+      const ok = !need || (need === "heat" && heat) || (need === "spark" && trigger === "spark") || (need === "fire" && (heat || trigger === "spark"));
       if (!ok) continue;
       contents = contents.filter((id) => !rule.r.includes(id)).concat(rule.p.filter((p) => !contents.includes(p)));
       if (rule.p.some((p) => S[p].st === "l")) level = Math.max(level, 0.3);
-      info = rule; history.unshift(rule.eq); history = history.slice(0, 6);
-      effect(rule);
-      setTimeout(() => react(null), 900);   // products may react further (e.g. H2 + O2 with heat)
+      info = rule; history.unshift(rule.eq); history = history.slice(0, 7);
+      effect(rule); syncContents(); renderInfo();
+      setTimeout(() => react(null), 900);   // products can react further (Na + H2O makes H2; add O2 + spark...)
       return true;
     }
-    if (trigger === "spark") say(contents.length ? "Искра… но эти вещества от неё не реагируют." : "Искра в пустой колбе.");
-    else if (contents.length >= 2 && !info) say("Пока ничего не происходит. Попробуй нагреть 🔥 или дать искру ⚡.");
+    if (trigger === "spark") toast(contents.length ? "Искра… эти вещества от неё не реагируют." : "Искра в пустой колбе.");
+    else if (contents.length >= 2 && !info) toast("Пока ничего. Попробуй 🔥 нагрев или ⚡ искру.");
     return false;
   }
+  function setLiquid(hex) { liquidTgt = new T.Color(hex); if (!liquidCol) liquidCol = liquidTgt.clone(); }
+  function empty() {
+    contents = []; level = 0; liquidCol = liquidTgt = null; heat = false; info = null; shattered = false; glowT = 0;
+    glass.visible = rim.visible = true; addSys.list.length = 0; normSys.list.length = 0;
+    shards.splice(0).forEach((s) => scene.remove(s.m)); syncContents(); renderInfo(); drawPanels();
+  }
+  function toast(t) { const el = $("labToast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); }
+
+  // ---------------------------------------------------------------- effects (3D particles)
+  const mouth = () => FL.clone().add(new T.Vector3(0, 2.65, 0));
+  const liqTop = () => FL.y + 0.08 + levelShown * 1.55;
   function effect(rule) {
-    const [type, power, color] = rule.fx;
-    const top = beakerTop(), b = layout.beaker;
+    const [type, power, color] = rule.fx, m = mouth(), c = new T.Color(color);
     temp = Math.max(temp, 22 + power * (type === "thermite" ? 500 : 40));
-    if (rule.liquid) liquidTarget = rule.liquid;
+    if (rule.liquid) setLiquid(rule.liquid);
     if (type === "explode") {
-      shake = 8 + power * 7; flash = 0.35 + power * 0.12; flashColor = color;
-      burst(top, 60 + power * 40, color, "fire"); burst(top, 30 + power * 15, "#bbbbbb", "smoke");
-      burst(top, power * 18, "#cfe9ff", "shard"); ring(top, color, power);
-      if (power >= 4) { shattered = true; level = 0; contents = []; liquid = null; liquidTarget = null; }
-      else liquidTarget = "#eef6ff";
-    } else if (type === "fire") { burst(top, 120 * power, color, "flame"); flash = 0.15; flashColor = color; }
-    else if (type === "thermite") { burst(top, 400, "#ffb347", "spark"); burst(top, 200, "#ff7a1f", "flame"); shake = 18; flash = 0.6; flashColor = "#ffd9a0"; glowT = 4; glowColor = "#ff6a00"; }
-    else if (type === "flash") { flash = 1; flashColor = "#ffffff"; burst(top, 160, "#ffffff", "flame"); glowT = 2.5; glowColor = "#ffffff"; }
-    else if (type === "glow") { glowT = 4; glowColor = color; burst(top, 40, color, "spark"); }
-    else if (type === "bubbles") { bubbleT = 4 + power; bubbleRate = power * 6; }
-    else if (type === "foam") { foamT = 3 + power; level = Math.min(1, level + 0.3); }
-    else if (type === "precip") { precip(color, 90 * power); liquidTarget = mix(liquid || "#7cc6ff", color, 0.35); }
-    else if (type === "color") { liquidTarget = color; burst({ x: b.x + b.w / 2, y: b.y + b.h * 0.6 }, 40, color, "swirl"); }
-    else if (type === "neutral") { liquidTarget = contents.includes("PHEN") ? "#f4f4ff" : color; bubbleT = 1.5; bubbleRate = 4; }
-    if (!["explode", "flash"].includes(type) && contents.includes("PHEN") && (phOf() || 7) <= 8.2) liquidTarget = liquidTarget || "#eef";
+      cam.shake = 0.08 + power * 0.07; flashA = 0.3 + power * 0.13; $("labFlash").style.background = color;
+      spray(addSys, m, 120 + power * 80, c, "fire"); spray(normSys, m, 40 + power * 20, new T.Color(0x888888), "smoke");
+      ring(m, c, power); glowT = 1.2; glowColor = color;
+      if (power >= 4) shatter(); else setLiquid("#eef6ff");
+    } else if (type === "fire") { spray(addSys, m, 200 * power, c, "flame"); glowT = 2; glowColor = color; flashA = 0.12; }
+    else if (type === "thermite") { spray(addSys, m, 700, new T.Color(0xffb347), "spark"); spray(addSys, m, 300, new T.Color(0xff7a1f), "flame");
+      cam.shake = 0.25; flashA = 0.55; $("labFlash").style.background = "#ffd9a0"; glowT = 5; glowColor = "#ff6a00"; setLiquid("#ff8a3d"); }
+    else if (type === "flash") { flashA = 1; $("labFlash").style.background = "#fff"; spray(addSys, m, 250, new T.Color(0xffffff), "flame"); glowT = 3; glowColor = "#ffffff"; }
+    else if (type === "glow") { glowT = 5; glowColor = color; spray(addSys, m, 60, c, "spark"); }
+    else if (type === "bubbles") { bubbleT = 4 + power; bubbleRate = power * 14; }
+    else if (type === "foam") { foamT = 3 + power; foamColor = c; level = Math.min(1, level + 0.3); }
+    else if (type === "precip") { precip(c, 160 * power); if (liquidCol) setLiquid("#" + liquidCol.clone().lerp(c, 0.35).getHexString()); }
+    else if (type === "color") { setLiquid(color); }
+    else if (type === "neutral") { setLiquid(contents.includes("PHEN") ? "#f4f4ff" : color); bubbleT = 1.5; bubbleRate = 8; }
   }
-  let bubbleT = 0, bubbleRate = 0, foamT = 0;
-  function say(t) { info = { eq: "", t, tags: [] }; }
-  function empty() { contents = []; level = 0; liquid = liquidTarget = null; heat = false; temp = 22; info = null; shattered = false; particles = []; }
-
-  // ---------------------------------------------------------------- particles
-  function burst(p, n, color, kind) {
+  let foamColor = null;
+  function spray(sys, o, n, c, kind) {
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, sp = Math.random();
-      const P = { x: p.x + (Math.random() - 0.5) * 30, y: p.y, life: 1, color, kind, r: 2 + Math.random() * 4 };
-      if (kind === "fire") { P.vx = Math.cos(a) * sp * 520; P.vy = Math.sin(a) * sp * 520 - 120; P.r = 4 + Math.random() * 10; P.decay = 1.4; }
-      else if (kind === "flame") { P.vx = (Math.random() - 0.5) * 120; P.vy = -120 - Math.random() * 260; P.r = 5 + Math.random() * 12; P.decay = 1.2 + Math.random(); }
-      else if (kind === "spark") { P.vx = Math.cos(a) * (150 + sp * 500); P.vy = -Math.abs(Math.sin(a)) * (200 + sp * 500); P.g = 900; P.r = 1.5 + Math.random() * 2; P.decay = 0.7 + Math.random() * 0.6; }
-      else if (kind === "smoke") { P.vx = (Math.random() - 0.5) * 140; P.vy = -40 - Math.random() * 120; P.r = 14 + Math.random() * 26; P.decay = 0.45; }
-      else if (kind === "shard") { P.vx = Math.cos(a) * (200 + sp * 600); P.vy = -Math.abs(Math.sin(a)) * 500; P.g = 1200; P.rot = Math.random() * 6; P.vr = (Math.random() - 0.5) * 20; P.r = 4 + Math.random() * 8; P.decay = 0.5; }
-      else if (kind === "drop") { P.vx = (Math.random() - 0.5) * 160; P.vy = -Math.random() * 200; P.g = 900; P.decay = 1.6; }
-      else if (kind === "swirl") { P.vx = Math.cos(a) * 60; P.vy = Math.sin(a) * 60; P.decay = 0.6; P.r = 6 + Math.random() * 8; }
-      particles.push(P);
+      const a = Math.random() * Math.PI * 2, u = Math.random() * 2 - 1, s = Math.sqrt(1 - u * u), sp = Math.random();
+      const p = { x: o.x, y: o.y, z: o.z, c, life: 1, kind, size: 0.3 };
+      if (kind === "fire") { const v = 2 + sp * 7; p.vx = Math.cos(a) * s * v; p.vy = Math.abs(u) * v + 1; p.vz = Math.sin(a) * s * v; p.size = 0.5 + Math.random() * 0.9; p.decay = 1.3; }
+      else if (kind === "flame") { p.x += (Math.random() - 0.5) * 0.5; p.z += (Math.random() - 0.5) * 0.5; p.vx = (Math.random() - 0.5) * 1.2; p.vy = 1.5 + Math.random() * 3.5; p.vz = (Math.random() - 0.5) * 1.2; p.size = 0.4 + Math.random() * 0.7; p.decay = 1 + Math.random(); }
+      else if (kind === "spark") { const v = 3 + sp * 8; p.vx = Math.cos(a) * s * v; p.vy = 2 + Math.abs(u) * v; p.vz = Math.sin(a) * s * v; p.g = 14; p.size = 0.08 + Math.random() * 0.1; p.decay = 0.6 + Math.random() * 0.6; }
+      else if (kind === "smoke") { p.vx = (Math.random() - 0.5) * 1.6; p.vy = 0.6 + Math.random() * 1.6; p.vz = (Math.random() - 0.5) * 1.6; p.size = 1 + Math.random() * 1.6; p.decay = 0.4; p.grow = 1.2; }
+      else if (kind === "stream") { p.vx = (o.tx - o.x) * 2.2 + (Math.random() - 0.5) * 0.2; p.vy = 0; p.vz = (Math.random() - 0.5) * 0.2; p.g = 9; p.size = 0.12; p.decay = 1.3; p.die = FL.y + 2.4; }
+      sys.list.push(p);
     }
   }
-  function ring(p, color, power) { particles.push({ x: p.x, y: p.y, kind: "ring", color, life: 1, r: 10, vr: 500 + power * 260, decay: 1.3, vx: 0, vy: 0 }); }
-  function precip(color, n) {
-    const b = layout.beaker;
-    for (let i = 0; i < n; i++) particles.push({ x: b.x + b.w * (0.15 + Math.random() * 0.7), y: liquidY() + Math.random() * 20, vx: (Math.random() - 0.5) * 10,
-      vy: 20 + Math.random() * 50, kind: "precip", color, r: 1.5 + Math.random() * 2.5, life: 1, decay: 0.05, floor: b.y + b.h - 8 - Math.random() * 10 });
+  function precip(c, n) {
+    for (let i = 0; i < n; i++) {
+      const y = liqTop() - Math.random() * 0.3, r = Math.random() * (rAt(y - FL.y) - 0.2), a = Math.random() * 7;
+      normSys.list.push({ x: FL.x + Math.cos(a) * r, y, z: FL.z + Math.sin(a) * r, vx: 0, vy: -(0.3 + Math.random() * 0.6), vz: 0, c, life: 1, decay: 0.02,
+        kind: "precip", size: 0.07 + Math.random() * 0.06, floor: FL.y + 0.1 + Math.random() * 0.08 });
+    }
   }
-  function step(dt) {
-    const b = layout.beaker;
-    if (bubbleT > 0 && level > 0) { bubbleT -= dt;
-      for (let i = 0; i < bubbleRate * dt * 10; i++) particles.push({ x: b.x + b.w * (0.15 + Math.random() * 0.7), y: b.y + b.h - 10, vx: (Math.random() - 0.5) * 20,
-        vy: -60 - Math.random() * 120, kind: "bubble", color: "#fff", r: 2 + Math.random() * 4, life: 1, decay: 0.3, top: liquidY() }); }
-    if (foamT > 0) { foamT -= dt;
-      for (let i = 0; i < 8; i++) particles.push({ x: b.x + b.w * (0.2 + Math.random() * 0.6), y: b.y + 6, vx: (Math.random() - 0.5) * 240, vy: -80 - Math.random() * 220,
-        g: 300, kind: "foam", color: info && info.fx ? info.fx[2] : "#fff", r: 8 + Math.random() * 14, life: 1, decay: 0.35 }); }
-    if (heat && level > 0 && Math.random() < 0.3) particles.push({ x: b.x + b.w * (0.2 + Math.random() * 0.6), y: b.y + b.h - 10, vx: 0, vy: -40 - Math.random() * 60,
-      kind: "bubble", color: "#fff", r: 1.5 + Math.random() * 2, life: 1, decay: 0.4, top: liquidY() });
-    for (const p of particles) {
+  function ring(o, c, power) {
+    const m = new T.Mesh(new T.TorusGeometry(0.6, 0.06, 8, 48), new T.MeshBasicMaterial({ color: c, transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
+    m.position.copy(o); m.rotation.x = Math.PI / 2; scene.add(m); rings.push({ m, life: 1, speed: 6 + power * 3 });
+  }
+  function shatter() {
+    shattered = true; level = 0; contents = []; liquidCol = liquidTgt = null; glass.visible = rim.visible = false;
+    const mat = new T.MeshStandardMaterial({ color: 0xcfeaff, transparent: true, opacity: 0.55, metalness: 0.2, roughness: 0.1, side: T.DoubleSide });
+    for (let i = 0; i < 46; i++) {
+      const y = Math.random() * 2.5, a = Math.random() * Math.PI * 2, r = rAt(y);
+      const m = new T.Mesh(new T.TetrahedronGeometry(0.06 + Math.random() * 0.16), mat);
+      m.position.set(FL.x + Math.cos(a) * r, FL.y + y, FL.z + Math.sin(a) * r); scene.add(m);
+      shards.push({ m, v: new T.Vector3(Math.cos(a) * (2 + Math.random() * 5), 2 + Math.random() * 5, Math.sin(a) * (2 + Math.random() * 5)), spin: Math.random() * 10 });
+    }
+    drawPanels();
+  }
+
+  function makeSys(n, additive) {
+    const geo = new T.BufferGeometry();
+    const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n);
+    geo.setAttribute("position", new T.BufferAttribute(pos, 3)); geo.setAttribute("pcolor", new T.BufferAttribute(col, 3));
+    geo.setAttribute("psize", new T.BufferAttribute(size, 1)); geo.setAttribute("palpha", new T.BufferAttribute(alpha, 1));
+    const mat = new T.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: additive ? T.AdditiveBlending : T.NormalBlending,
+      vertexShader: "attribute vec3 pcolor; attribute float psize; attribute float palpha; varying vec3 vC; varying float vA;" +
+        "void main(){ vC = pcolor; vA = palpha; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = psize * (520.0 / -mv.z); gl_Position = projectionMatrix * mv; }",
+      fragmentShader: "varying vec3 vC; varying float vA; void main(){ float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard;" +
+        (additive ? "float a = pow(smoothstep(0.5, 0.0, d), 1.6) * vA; gl_FragColor = vec4(vC * (1.0 + 1.5 * (0.5 - d)), a); }"
+                  : "float a = smoothstep(0.5, 0.25, d) * vA; gl_FragColor = vec4(vC, a); }"),
+    });
+    const pts = new T.Points(geo, mat); pts.frustumCulled = false; scene.add(pts);
+    return { n, geo, pos, col, size, alpha, list: [] };
+  }
+  function updateSys(sys, dt) {
+    const top = liqTop();
+    if (sys.list.length > sys.n) sys.list.splice(0, sys.list.length - sys.n);
+    let k = 0;
+    for (const p of sys.list) {
       p.life -= (p.decay || 1) * dt;
-      if (p.kind === "ring") { p.r += p.vr * dt; continue; }
-      if (p.g) p.vy += p.g * dt;
-      p.x += p.vx * dt; p.y += p.vy * dt;
-      if (p.rot != null) p.rot += p.vr * dt;
-      if (p.kind === "bubble" && p.y < p.top) p.life = 0;
-      if (p.kind === "precip" && p.y > p.floor) { p.y = p.floor; p.vy = 0; p.vx = 0; }
-      if (p.kind === "flame" || p.kind === "smoke") p.vx *= 0.98;
+      if (p.g) p.vy -= p.g * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      if (p.kind === "bubble" && p.y > top) p.life = 0;
+      if (p.kind === "precip" && p.y < p.floor) { p.y = p.floor; p.vy = 0; }
+      if (p.kind === "stream" && p.y < p.die) p.life = 0;
+      if (p.kind === "foam" && p.y < 0.05) { p.y = 0.05; p.vy = 0; p.vx *= 0.9; p.vz *= 0.9; }
+      if (p.grow) p.size += p.grow * dt;
+      if (p.kind === "flame" || p.kind === "fire") { p.vx *= 0.97; p.vz *= 0.97; }
     }
-    particles = particles.filter((p) => p.life > 0);
-    if (particles.length > 4000) particles.splice(0, particles.length - 4000);
-    shake *= Math.pow(0.02, dt); flash *= Math.pow(0.01, dt); zap = Math.max(0, zap - dt);
-    glowT = Math.max(0, glowT - dt);
-    temp += ((heat ? 95 : 22) - temp) * Math.min(1, dt * (heat ? 0.25 : 0.12));
-    if (liquidTarget) liquid = liquid ? mix(liquid, liquidTarget, Math.min(1, dt * 1.5)) : liquidTarget;
+    sys.list = sys.list.filter((p) => p.life > 0);
+    for (const p of sys.list) {
+      sys.pos[k * 3] = p.x; sys.pos[k * 3 + 1] = p.y; sys.pos[k * 3 + 2] = p.z;
+      const hotness = p.kind === "fire" || p.kind === "flame" ? Math.max(0, p.life) : 1;
+      sys.col[k * 3] = p.c.r; sys.col[k * 3 + 1] = p.c.g * (0.6 + 0.4 * hotness); sys.col[k * 3 + 2] = p.c.b * (0.5 + 0.5 * hotness);
+      const fade = p.kind === "smoke" ? 0.22 : p.kind === "bubble" ? 0.75 : p.kind === "precip" || p.kind === "foam" ? 0.95 : 1;
+      sys.size[k] = p.kind === "flame" || p.kind === "fire" ? p.size * (0.4 + p.life) : p.size;
+      sys.alpha[k] = Math.max(0, Math.min(1, p.life)) * fade;
+      k++;
+    }
+    sys.geo.setDrawRange(0, k);
+    for (const name of ["position", "pcolor", "psize", "palpha"]) sys.geo.attributes[name].needsUpdate = true;
   }
 
-  // ---------------------------------------------------------------- drawing
-  function mix(a, b, t) {
-    const pa = hex(a), pb = hex(b);
-    return "#" + pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, "0")).join("");
+  // ---------------------------------------------------------------- building the scene
+  function rAt(y) { return y < 0.06 ? 1.05 : y < 1.75 ? 1.1 - 0.74 * Math.pow((y - 0.06) / 1.69, 1.15) : y < 2.55 ? 0.36 : 0.44; }
+  function lathe(pts, seg = 48) { return new T.LatheGeometry(pts.map(([x, y]) => new T.Vector2(x, y)), seg); }
+  function glow(hex, i = 1) { return new T.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: i, roughness: 0.4 }); }
+  function canvasTex(w, h, paint) {
+    const c = document.createElement("canvas"); c.width = w; c.height = h; paint(c.getContext("2d"), w, h);
+    const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; return t;
   }
-  function hex(c) { c = c.replace("#", ""); if (c.length === 3) c = c.split("").map((x) => x + x).join(""); return [0, 2, 4].map((i) => parseInt(c.substr(i, 2), 16)); }
-  const beakerTop = () => ({ x: layout.beaker.x + layout.beaker.w / 2, y: layout.beaker.y + 10 });
-  const liquidY = () => layout.beaker.y + layout.beaker.h * (1 - Math.max(0.08, level) * 0.82);
-
-  function doLayout() {
-    const shelfW = Math.min(390, Math.max(270, W * 0.3)), cols = 3, pad = 12, top = 70;
-    const tw = (shelfW - pad * (cols + 1)) / cols, th = Math.min(64, (H - top - 20) / Math.ceil(SHELF.length / cols) - pad);
-    layout.shelf = { x: 0, y: top, w: shelfW, h: H - top };
-    layout.tiles = SHELF.map((id, i) => ({ id, x: pad + (i % cols) * (tw + pad), y: top + Math.floor(i / cols) * (th + pad), w: tw, h: th }));
-    const infoW = Math.min(380, W * 0.28);
-    const cx = shelfW + (W - shelfW - infoW) / 2, bw = Math.min(300, (W - shelfW - infoW) * 0.55), bh = Math.min(360, H * 0.46);
-    layout.beaker = { x: cx - bw / 2, y: H * 0.36, w: bw, h: bh };
-    layout.info = { x: W - infoW - 16, y: top, w: infoW, h: H - top - 20 };
-    const labels = [["heat", heat ? "🔥 НАГРЕВ: ВКЛ" : "🔥 НАГРЕВ"], ["spark", "⚡ ИСКРА"], ["empty", shattered ? "🧪 НОВАЯ КОЛБА" : "🧪 ВЫЛИТЬ"],
-                    ["ask", "✨ СПРОСИТЬ ULTRON"], ["close", "✕ ЗАКРЫТЬ"]];
-    let x = shelfW + 16;
-    g.font = "600 12px Bahnschrift, Segoe UI";
-    layout.buttons = labels.map(([id, label]) => { const w = g.measureText(label).width + 28, b = { id, label, x, y: 16, w, h: 36 }; x += w + 8; return b; });
+  function labelTex(s, hot) {
+    return canvasTex(256, 104, (g, w, h) => {
+      g.fillStyle = hot ? "rgba(70,10,10,.92)" : "rgba(10,12,17,.86)"; g.strokeStyle = hot ? "#ff3b3b" : s.c; g.lineWidth = hot ? 5 : 3;
+      g.beginPath(); g.roundRect(4, 4, w - 8, h - 8, 16); g.fill(); g.stroke();
+      g.fillStyle = "#fff"; g.font = "700 40px Bahnschrift, Segoe UI"; g.textAlign = "center"; g.fillText(s.f, w / 2, 50);
+      g.fillStyle = "#a9b2be"; g.font = "22px Segoe UI"; g.fillText(s.n.length > 18 ? s.n.slice(0, 17) + "…" : s.n, w / 2, 84);
+    });
   }
-  function draw() {
-    g.save();
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, cv.width, cv.height);
-    const dpr = cv.width / W;
-    g.scale(dpr, dpr);
-    if (shake > 0.5) g.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
-    // background grid
-    g.fillStyle = "#05060a"; g.fillRect(-50, -50, W + 100, H + 100);
-    g.strokeStyle = "rgba(255,42,42,.06)"; g.lineWidth = 1;
-    for (let x = 0; x < W; x += 40) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
-    for (let y = 0; y < H; y += 40) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
-    // title
-    g.fillStyle = "#ff3b3b"; g.font = "700 15px Bahnschrift, Segoe UI"; g.fillText("⚗  ULTRON · ХИМ-ЛАБОРАТОРИЯ", 16, 40);
-    drawShelf(); drawButtons(); drawBench(); drawParticles(); drawInfo(); drawHeld(); drawHand(); drawPointer();
-    g.restore();
-    if (flash > 0.01) { g.save(); g.globalAlpha = Math.min(1, flash); g.fillStyle = flashColor; g.fillRect(0, 0, cv.width, cv.height); g.restore(); }
+  function buildRoom() {
+    const floor = new T.Mesh(new T.CircleGeometry(30, 64), new T.MeshStandardMaterial({ color: 0x07080c, roughness: 0.9 }));
+    floor.rotation.x = -Math.PI / 2; floor.position.y = -1.6; scene.add(floor);
+    const grid = new T.PolarGridHelper(16, 24, 12, 64, 0x5a1010, 0x220808); grid.position.y = -1.59; scene.add(grid);
+    const table = new T.Mesh(new T.BoxGeometry(11, 0.3, 5.4), new T.MeshStandardMaterial({ color: 0x14171e, metalness: 0.7, roughness: 0.35 }));
+    table.position.set(0, -0.15, 1.2); scene.add(table);
+    const edge = new T.Mesh(new T.BoxGeometry(11, 0.015, 0.015), glow(0xff2a2a, 0.9)); edge.position.set(0, 0.005, 3.9); scene.add(edge);
+    for (const x of [-5.2, 5.2]) { const leg = new T.Mesh(new T.BoxGeometry(0.3, 1.4, 4.8), new T.MeshStandardMaterial({ color: 0x0d0f14 })); leg.position.set(x, -0.9, 1.2); scene.add(leg); }
   }
-  function panel(x, y, w, h, hot) {
-    g.fillStyle = hot ? "rgba(255,42,42,.16)" : "rgba(16,19,26,.85)"; g.strokeStyle = hot ? "#ff3b3b" : "rgba(255,255,255,.08)";
-    g.beginPath(); g.moveTo(x + 8, y); g.lineTo(x + w, y); g.lineTo(x + w, y + h - 8); g.lineTo(x + w - 8, y + h); g.lineTo(x, y + h); g.lineTo(x, y + 8); g.closePath(); g.fill(); g.stroke();
-  }
-  function drawShelf() {
-    for (const t of layout.tiles) {
-      const s = S[t.id], hot = ptr.hover === t.id, used = contents.includes(t.id);
-      panel(t.x, t.y, t.w, t.h, hot);
-      g.save(); g.shadowColor = s.c; g.shadowBlur = hot ? 18 : 8;
-      g.fillStyle = s.c; g.beginPath(); g.arc(t.x + 16, t.y + t.h / 2, 7, 0, 7); g.fill(); g.restore();
-      g.fillStyle = "#fff"; g.font = "700 15px Bahnschrift, Segoe UI"; g.fillText(s.f, t.x + 30, t.y + t.h / 2 - 2);
-      g.fillStyle = "#8a93a0"; g.font = "11px Segoe UI"; g.fillText(fit(s.n, t.w - 34), t.x + 30, t.y + t.h / 2 + 14);
-      if (used) { g.fillStyle = "#34d399"; g.fillText("●", t.x + t.w - 14, t.y + 14); }
-    }
-  }
-  function fit(t, w) { while (g.measureText(t).width > w && t.length > 3) t = t.slice(0, -2) + "…"; return t; }
-  function drawButtons() {
-    for (const b of layout.buttons) {
-      const hot = ptr.hover === "btn:" + b.id, on = b.id === "heat" && heat;
-      panel(b.x, b.y, b.w, b.h, hot || on);
-      g.fillStyle = on ? "#ffb02e" : "#e4e8ee"; g.font = "600 12px Bahnschrift, Segoe UI"; g.fillText(b.label, b.x + 14, b.y + 23);
-    }
-  }
-  function drawBench() {
-    const b = layout.beaker, ly = liquidY(), t = performance.now() / 1000;
-    // bench
-    g.fillStyle = "rgba(255,42,42,.08)"; g.fillRect(layout.shelf.w + 10, b.y + b.h + 70, layout.info.x - layout.shelf.w - 20, 3);
-    // burner
-    const bx = b.x + b.w / 2;
-    g.fillStyle = "#1a1d24"; g.fillRect(bx - 34, b.y + b.h + 34, 68, 36); g.fillStyle = "#2a2f38"; g.fillRect(bx - 10, b.y + b.h + 6, 20, 30);
-    if (heat) {
-      g.save(); g.globalCompositeOperation = "lighter";
-      for (let i = 0; i < 3; i++) {
-        const fh = 28 + Math.sin(t * 20 + i) * 6;
-        const gr = g.createRadialGradient(bx, b.y + b.h + 2, 2, bx, b.y + b.h - fh / 2, fh);
-        gr.addColorStop(0, "rgba(120,170,255,.9)"); gr.addColorStop(0.5, "rgba(80,120,255,.35)"); gr.addColorStop(1, "rgba(0,0,0,0)");
-        g.fillStyle = gr; g.beginPath(); g.ellipse(bx, b.y + b.h - fh / 3, 12, fh, 0, 0, 7); g.fill();
+  function buildShelves() {
+    const ids = SHELF, perRow = 10;
+    for (let k = 0; k < 3; k++) {
+      const R = 5.2 + k * 0.95, y = 0.15 + k * 0.95, a0 = -1.0, a1 = 1.0;
+      const pts = []; for (let i = 0; i <= 40; i++) { const a = a0 - 0.08 + (a1 - a0 + 0.16) * i / 40; pts.push(new T.Vector3(FL.x + Math.sin(a) * R, y - 0.02, FL.z - Math.cos(a) * R)); }
+      const shelf = new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.8 }));
+      scene.add(shelf);
+      const board = new T.Mesh(new T.CylinderGeometry(R + 0.35, R + 0.35, 0.06, 64, 1, true, Math.PI - a1 - 0.1, (a1 - a0) + 0.2),
+        new T.MeshStandardMaterial({ color: 0x1a1d24, transparent: true, opacity: 0.85, side: T.DoubleSide, metalness: 0.6, roughness: 0.4 }));
+      board.position.set(FL.x, y - 0.05, FL.z); scene.add(board);
+      for (let i = 0; i < perRow; i++) {
+        const id = ids[k * perRow + i]; if (!id) continue;
+        const a = a0 + (a1 - a0) * i / (perRow - 1);
+        const home = new T.Vector3(FL.x + Math.sin(a) * R, y, FL.z - Math.cos(a) * R);
+        jars.push(makeJar(id, home));
       }
-      g.restore();
     }
-    // glow behind
-    if (glowT > 0) { g.save(); g.globalCompositeOperation = "lighter"; const gr = g.createRadialGradient(bx, b.y + b.h * 0.7, 10, bx, b.y + b.h * 0.7, b.w);
-      gr.addColorStop(0, glowColor); gr.addColorStop(1, "rgba(0,0,0,0)"); g.globalAlpha = Math.min(1, glowT / 2) * (0.6 + Math.sin(t * 12) * 0.2); g.fillStyle = gr;
-      g.fillRect(b.x - b.w, b.y - b.h, b.w * 3, b.h * 3); g.restore(); }
-    // liquid
-    const hot = ptr.held && ptr.hover === "beaker";
-    if (!shattered && level > 0 && liquid) {
-      g.save(); clipBeaker(b);
-      const gr = g.createLinearGradient(0, ly, 0, b.y + b.h); gr.addColorStop(0, liquid + "cc"); gr.addColorStop(1, liquid + "ff");
-      g.fillStyle = gr; g.beginPath(); g.moveTo(b.x - 10, b.y + b.h + 10);
-      for (let x = b.x - 10; x <= b.x + b.w + 10; x += 8) g.lineTo(x, ly + Math.sin(x / 18 + t * 3) * (2 + (heat ? 2 : 0) + (bubbleT > 0 ? 3 : 0)));
-      g.lineTo(b.x + b.w + 10, b.y + b.h + 10); g.closePath(); g.fill(); g.restore();
+  }
+  function makeJar(id, home) {
+    const s = S[id], g = new T.Group();
+    const glassM = new T.MeshStandardMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.25, roughness: 0.05, metalness: 0.1, depthWrite: false, side: T.DoubleSide });
+    g.add(new T.Mesh(new T.CylinderGeometry(0.22, 0.22, 0.62, 24, 1, true), glassM).translateY(0.31));
+    let inner;
+    if (s.st === "l") inner = new T.Mesh(new T.CylinderGeometry(0.19, 0.19, 0.36, 24), new T.MeshStandardMaterial({ color: s.c, emissive: s.c, emissiveIntensity: 0.25, transparent: true, opacity: 0.85 })).translateY(0.2);
+    else if (s.st === "s") { inner = new T.Mesh(new T.CylinderGeometry(0.19, 0.2, 0.16, 24), new T.MeshStandardMaterial({ color: s.c, roughness: 0.9, metalness: id.length <= 2 ? 0.7 : 0 })).translateY(0.1); }
+    else inner = new T.Mesh(new T.SphereGeometry(0.14, 20, 14), new T.MeshStandardMaterial({ color: s.c, emissive: s.c, emissiveIntensity: 1.4, transparent: true, opacity: 0.7 })).translateY(0.32);
+    g.add(inner);
+    g.add(new T.Mesh(new T.CylinderGeometry(0.235, 0.235, 0.08, 24), new T.MeshStandardMaterial({ color: 0x2a2f38, metalness: 0.8, roughness: 0.3 })).translateY(0.66));
+    const halo = new T.Mesh(new T.TorusGeometry(0.34, 0.025, 8, 40), glow(0xff3b3b, 2.5)); halo.rotation.x = Math.PI / 2; halo.position.y = 0.02; halo.visible = false; g.add(halo);
+    const label = new T.Sprite(new T.SpriteMaterial({ map: labelTex(s, false), transparent: true, depthWrite: false }));
+    label.scale.set(0.95, 0.39, 1); label.position.y = 1.02; g.add(label);
+    g.position.copy(home); g.lookAt(FL.x, home.y, FL.z + 6);
+    scene.add(g);
+    return { id, g, home, halo, label, state: "home", t: 0, hot: false, rotZ: 0 };
+  }
+  function buildFlask() {
+    FL = new T.Vector3(0, 0.95, 1.3);
+    // tripod + burner
+    const metal = new T.MeshStandardMaterial({ color: 0x3a404a, metalness: 0.9, roughness: 0.3 });
+    const ringM = new T.Mesh(new T.TorusGeometry(0.9, 0.04, 8, 48), metal); ringM.rotation.x = Math.PI / 2; ringM.position.set(FL.x, FL.y - 0.02, FL.z); scene.add(ringM);
+    for (let i = 0; i < 3; i++) { const a = i * 2.094; const leg = new T.Mesh(new T.CylinderGeometry(0.03, 0.03, 1.0), metal);
+      leg.position.set(FL.x + Math.cos(a) * 0.9, FL.y / 2, FL.z + Math.sin(a) * 0.9); scene.add(leg); }
+    const burner = new T.Mesh(new T.CylinderGeometry(0.16, 0.3, 0.45, 24), metal); burner.position.set(FL.x, 0.22, FL.z); scene.add(burner);
+    flame = new T.Group();
+    for (const [r, h, c, o] of [[0.13, 0.55, 0x4f7dff, 0.55], [0.07, 0.35, 0xbfe0ff, 0.8]]) {
+      const f = new T.Mesh(new T.ConeGeometry(r, h, 20, 1, true), new T.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: T.AdditiveBlending, depthWrite: false }));
+      f.position.y = h / 2; flame.add(f);
     }
-    // solids sitting at the bottom
-    const solids = contents.filter((id) => S[id].st === "s");
-    solids.forEach((id, i) => { g.fillStyle = S[id].c; g.beginPath(); g.ellipse(b.x + b.w * (0.3 + i * 0.12), b.y + b.h - 12, 14, 6, 0, 0, 7); g.fill(); });
-    // gas haze
-    const gases = contents.filter((id) => S[id].st === "g");
-    gases.forEach((id, i) => { g.save(); g.globalCompositeOperation = "lighter"; const cy = ly - 40 - i * 26 + Math.sin(t * 1.5 + i) * 6;
-      const gr = g.createRadialGradient(b.x + b.w / 2, cy, 4, b.x + b.w / 2, cy, b.w * 0.42); gr.addColorStop(0, S[id].c + "40"); gr.addColorStop(1, S[id].c + "00");
-      g.fillStyle = gr; g.fillRect(b.x, cy - b.w * 0.42, b.w, b.w * 0.84); g.restore(); });
-    // glass
-    g.save(); g.lineWidth = 3; g.strokeStyle = shattered ? "rgba(255,120,120,.5)" : hot ? "#ff3b3b" : "rgba(200,225,255,.55)";
-    g.shadowColor = hot ? "#ff3b3b" : "rgba(160,210,255,.5)"; g.shadowBlur = hot ? 20 : 10;
-    beakerPath(b); g.stroke(); g.restore();
-    if (shattered) { g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 1.5;
-      for (let i = 0; i < 7; i++) { g.beginPath(); let x = b.x + b.w * (0.1 + i * 0.13), y = b.y + 20; g.moveTo(x, y);
-        for (let k = 0; k < 5; k++) { x += (Math.sin(i * 7 + k * 3) * 18); y += b.h / 6; g.lineTo(x, y); } g.stroke(); } }
-    // measurement marks
-    g.strokeStyle = "rgba(200,225,255,.25)"; g.lineWidth = 1;
-    for (let i = 1; i < 5; i++) { const y = b.y + b.h * (i / 5); g.beginPath(); g.moveTo(b.x + 6, y); g.lineTo(b.x + 22, y); g.stroke(); }
-    // readouts under the flask
-    const ph = phOf();
-    g.font = "600 12px Cascadia Mono, Consolas"; g.fillStyle = "#9aa6b4";
-    g.fillText(`T ${Math.round(temp)}°C`, b.x, b.y + b.h + 96);
-    g.fillText(`pH ${ph == null ? "—" : ph}`, b.x + b.w / 2 - 20, b.y + b.h + 96);
-    g.fillText(`${contents.length}/6`, b.x + b.w - 30, b.y + b.h + 96);
-    // what is inside
-    let x = b.x - 40; g.font = "600 12px Bahnschrift, Segoe UI";
-    for (const id of contents) { const w = g.measureText(S[id].f).width + 18; panel(x, b.y - 46, w, 24, false); g.fillStyle = S[id].c; g.fillText(S[id].f, x + 9, b.y - 29); x += w + 6; }
-    if (zap > 0) { g.save(); g.strokeStyle = "#cfe9ff"; g.shadowColor = "#7fc8ff"; g.shadowBlur = 20; g.lineWidth = 2.5; g.beginPath();
-      let zx = b.x + b.w / 2 - 40, zy = b.y - 10; g.moveTo(zx, zy); for (let i = 0; i < 6; i++) { zx += 14; zy += (Math.random() - 0.5) * 40 + 8; g.lineTo(zx, zy); } g.stroke(); g.restore(); }
-    if (!contents.length && !shattered) { g.fillStyle = "#6b7380"; g.font = "13px Segoe UI"; g.textAlign = "center";
-      g.fillText("Перетащи вещество в колбу", b.x + b.w / 2, b.y + b.h / 2); g.textAlign = "left"; }
+    flame.position.set(FL.x, 0.45, FL.z); flame.visible = false; scene.add(flame);
+    // the flask
+    const prof = [[0, 0], [1.0, 0], [1.08, 0.05]]; for (let y = 0.1; y <= 1.75; y += 0.08) prof.push([rAt(y), y]);
+    prof.push([0.36, 1.8], [0.36, 2.55], [0.45, 2.62], [0.42, 2.66]);
+    glass = new T.Mesh(lathe(prof, 64), new T.MeshPhysicalMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.2, roughness: 0.04, metalness: 0,
+      clearcoat: 1, side: T.DoubleSide, depthWrite: false, emissive: 0x000000 }));
+    glass.position.copy(FL); glass.renderOrder = 2; scene.add(glass);
+    rim = new T.Mesh(new T.TorusGeometry(0.44, 0.03, 8, 48), glow(0xcfe9ff, 0.8)); rim.rotation.x = Math.PI / 2; rim.position.set(FL.x, FL.y + 2.64, FL.z); scene.add(rim);
+    liquidMat = new T.MeshStandardMaterial({ color: 0x7cc6ff, emissive: 0x000000, transparent: true, opacity: 0.86, roughness: 0.15, metalness: 0.05 });
+    liquid = new T.Mesh(new T.BufferGeometry(), liquidMat); liquid.position.copy(FL); liquid.renderOrder = 1; liquid.visible = false; scene.add(liquid);
+    solids = new T.Group(); solids.position.copy(FL); scene.add(solids);
+    gasGlow = new T.Sprite(new T.SpriteMaterial({ map: canvasTex(128, 128, (g) => { const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      gr.addColorStop(0, "rgba(255,255,255,.9)"); gr.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }),
+      transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
+    gasGlow.scale.set(1.6, 1.6, 1); gasGlow.visible = false; scene.add(gasGlow);
+    flaskLight = new T.PointLight(0xff6a00, 0, 9); flaskLight.position.set(FL.x, FL.y + 1.2, FL.z); scene.add(flaskLight);
   }
-  function beakerPath(b) {
-    g.beginPath(); g.moveTo(b.x - 6, b.y); g.lineTo(b.x, b.y + 8); g.lineTo(b.x, b.y + b.h - 14); g.quadraticCurveTo(b.x, b.y + b.h, b.x + 14, b.y + b.h);
-    g.lineTo(b.x + b.w - 14, b.y + b.h); g.quadraticCurveTo(b.x + b.w, b.y + b.h, b.x + b.w, b.y + b.h - 14); g.lineTo(b.x + b.w, b.y + 8); g.lineTo(b.x + b.w + 6, b.y);
+  function setLevelGeometry(L) {
+    if (L <= 0.01) { liquid.visible = false; return; }
+    liquid.visible = true;
+    const h = 0.08 + L * 1.55, pts = [[0, 0.03], [1.0, 0.03]];
+    for (let y = 0.08; y < h; y += 0.07) pts.push([rAt(y) - 0.05, y]);
+    pts.push([rAt(h) - 0.05, h], [0, h]);
+    liquid.geometry.dispose(); liquid.geometry = lathe(pts, 48);
   }
-  function clipBeaker(b) { g.beginPath(); g.rect(b.x + 2, b.y, b.w - 4, b.h - 2); g.clip(); }
-  function drawParticles() {
-    g.save();
-    for (const p of particles) {
-      const a = Math.max(0, Math.min(1, p.life));
-      if (p.kind === "ring") { g.globalAlpha = a; g.strokeStyle = p.color; g.lineWidth = 6 * a; g.beginPath(); g.arc(p.x, p.y, p.r, 0, 7); g.stroke(); continue; }
-      if (p.kind === "smoke") { g.globalCompositeOperation = "source-over"; g.globalAlpha = a * 0.25; g.fillStyle = "#777"; g.beginPath(); g.arc(p.x, p.y, p.r * (2 - a), 0, 7); g.fill(); continue; }
-      if (p.kind === "shard") { g.globalCompositeOperation = "source-over"; g.globalAlpha = a; g.save(); g.translate(p.x, p.y); g.rotate(p.rot);
-        g.fillStyle = "rgba(200,230,255,.7)"; g.beginPath(); g.moveTo(0, -p.r); g.lineTo(p.r * 0.6, p.r); g.lineTo(-p.r * 0.5, p.r * 0.3); g.closePath(); g.fill(); g.restore(); continue; }
-      if (p.kind === "bubble") { g.globalCompositeOperation = "source-over"; g.globalAlpha = 0.7; g.strokeStyle = "rgba(255,255,255,.8)"; g.lineWidth = 1; g.beginPath(); g.arc(p.x, p.y, p.r, 0, 7); g.stroke(); continue; }
-      if (p.kind === "foam") { g.globalCompositeOperation = "source-over"; g.globalAlpha = a; g.fillStyle = p.color; g.beginPath(); g.arc(p.x, p.y, p.r, 0, 7); g.fill(); continue; }
-      if (p.kind === "precip") { g.globalCompositeOperation = "source-over"; g.globalAlpha = 0.95; g.fillStyle = p.color; g.beginPath(); g.arc(p.x, p.y, p.r, 0, 7); g.fill(); continue; }
-      g.globalCompositeOperation = "lighter"; g.globalAlpha = a;
-      const r = p.kind === "flame" || p.kind === "fire" ? p.r * (0.5 + a) : p.r;
-      const gr = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, r); gr.addColorStop(0, "#fff"); gr.addColorStop(0.3, p.color); gr.addColorStop(1, "rgba(0,0,0,0)");
-      g.fillStyle = gr; g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.fill();
+  function syncContents() {
+    while (solids.children.length) solids.remove(solids.children[0]);
+    contents.filter((id) => S[id].st === "s").forEach((id, i) => {
+      const a = i * 2.2, m = new T.Mesh(new T.SphereGeometry(0.26, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+        new T.MeshStandardMaterial({ color: S[id].c, roughness: 0.9, metalness: id.length <= 2 ? 0.6 : 0, emissive: id === "FeM" ? 0xff5a00 : 0, emissiveIntensity: 1.5 }));
+      m.scale.set(1, 0.45, 1); m.position.set(Math.cos(a) * 0.45 * (i ? 1 : 0), 0.03, Math.sin(a) * 0.45 * (i ? 1 : 0)); solids.add(m);
+    });
+    const gas = contents.filter((id) => S[id].st === "g").pop();
+    gasGlow.visible = !!gas && !shattered; if (gas) gasGlow.material.color.set(S[gas].c);
+    updateReadout();
+  }
+  function drawPanels() {
+    for (const p of panels) {
+      const label = p.id === "heat" && heat ? "🔥 НАГРЕВ: ВКЛ" : p.id === "empty" && shattered ? "🧪 НОВАЯ КОЛБА" : p.label;
+      const on = (p.id === "heat" && heat), key = label + p.hot + on;
+      if (p.key === key) continue; p.key = key;
+      p.m.material.map = canvasTex(512, 128, (g, w, h) => {
+        g.fillStyle = p.hot ? "rgba(255,42,42,.35)" : on ? "rgba(255,150,30,.3)" : "rgba(14,17,24,.85)";
+        g.strokeStyle = p.hot ? "#ff3b3b" : on ? "#ffb02e" : "rgba(255,80,80,.55)"; g.lineWidth = 6;
+        g.beginPath(); g.moveTo(24, 6); g.lineTo(w - 6, 6); g.lineTo(w - 6, h - 24); g.lineTo(w - 24, h - 6); g.lineTo(6, h - 6); g.lineTo(6, 24); g.closePath(); g.fill(); g.stroke();
+        g.fillStyle = on ? "#ffcf7a" : "#fff"; g.font = "700 46px Bahnschrift, Segoe UI"; g.textAlign = "center"; g.fillText(label, w / 2, 82);
+      });
+      p.m.material.needsUpdate = true;
     }
-    g.restore();
   }
-  function wrap(text, x, y, w, lh) {
-    const words = text.split(" "); let line = "";
-    for (const word of words) { if (g.measureText(line + word).width > w && line) { g.fillText(line, x, y); y += lh; line = ""; } line += word + " "; }
-    g.fillText(line, x, y); return y + lh;
-  }
-  function drawInfo() {
-    const r = layout.info; panel(r.x, r.y, r.w, r.h, false);
-    let y = r.y + 30; const x = r.x + 18, w = r.w - 36;
-    g.fillStyle = "#ff3b3b"; g.font = "700 12px Bahnschrift, Segoe UI"; g.fillText("РЕАКЦИЯ", x, y); y += 26;
-    if (!info) { g.fillStyle = "#6b7380"; g.font = "13px Segoe UI";
-      y = wrap("Добавь 2 вещества в колбу. Некоторым реакциям нужен нагрев 🔥 или искра ⚡. Попробуй: Na + H₂O, сода + уксус, H₂O₂ + KI, AgNO₃ + NaCl, Al + Fe₂O₃ + нагрев.", x, y, w, 19); }
-    else {
-      if (info.eq) { g.fillStyle = "#fff"; g.font = "700 16px Cascadia Mono, Consolas"; y = wrap(info.eq, x, y, w, 22) + 6; }
-      g.fillStyle = "#cfd5dd"; g.font = "13px Segoe UI"; y = wrap(info.t, x, y, w, 19) + 6;
-      let tx = x; g.font = "600 11px Bahnschrift, Segoe UI";
-      for (const tag of info.tags || []) { const tw = g.measureText(tag).width + 16; panel(tx, y - 14, tw, 22, false); g.fillStyle = "#ffb02e"; g.fillText(tag, tx + 8, y + 1); tx += tw + 6; }
-      y += 26;
-    }
-    if (history.length) { g.fillStyle = "#ff3b3b"; g.font = "700 12px Bahnschrift, Segoe UI"; g.fillText("ЖУРНАЛ", x, y + 10); y += 30;
-      g.font = "12px Cascadia Mono, Consolas"; g.fillStyle = "#8a93a0"; for (const h of history) { y = wrap(h, x, y, w, 17) + 3; if (y > r.y + r.h - 40) break; } }
-    g.fillStyle = "#4b5260"; g.font = "11px Segoe UI";
-    wrap("Виртуальная лаборатория для учёбы. Не повторяй опыты с настоящими веществами без учителя и защиты.", x, r.y + r.h - 34, w, 15);
-  }
-  function drawHeld() {
-    if (!ptr.held) return;
-    const s = S[ptr.held]; g.save(); g.globalAlpha = 0.9; g.shadowColor = s.c; g.shadowBlur = 24;
-    g.fillStyle = s.c; g.beginPath(); g.arc(ptr.x, ptr.y, 20, 0, 7); g.fill(); g.restore();
-    g.fillStyle = "#05060a"; g.font = "700 12px Bahnschrift, Segoe UI"; g.textAlign = "center"; g.fillText(s.f, ptr.x, ptr.y + 4); g.textAlign = "left";
-  }
-  const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
-  function drawHand() {
-    if (!hands.length || performance.now() - lastHand > 600) return;
-    const lm = hands[0].lm, P = (p) => [mapX(p[0]), mapY(p[1])];
-    g.save(); g.globalAlpha = 0.35; g.strokeStyle = "#ff3b3b"; g.lineWidth = 2; g.beginPath();
-    for (const [a, b] of BONES) { const A = P(lm[a]), B = P(lm[b]); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); } g.stroke(); g.restore();
-  }
-  function drawPointer() {
-    if (ptr.src !== "hand" || performance.now() - lastHand > 600) return;
-    g.save(); g.strokeStyle = "#fff"; g.lineWidth = 2; g.shadowColor = "#ff3b3b"; g.shadowBlur = 14;
-    g.beginPath(); g.arc(ptr.x, ptr.y, handPinched ? 9 : 16, 0, 7); handPinched ? (g.fillStyle = "#ff3b3b", g.fill()) : g.stroke(); g.restore();
+  function buildPanels() {
+    ACTIONS.forEach(([id, label], i) => {
+      const m = new T.Mesh(new T.PlaneGeometry(1.95, 0.48), new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide }));
+      m.position.set((i - 1.5) * 2.1, 0.42, 3.35); m.rotation.x = -0.35; scene.add(m);   // a row on the front of the table
+      panels.push({ id, label, m, hot: false, key: "" });
+    });
+    drawPanels();
   }
 
-  // ---------------------------------------------------------------- input (mouse + hand)
-  const inside = (r, x, y) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-  function hit(x, y) {
-    for (const t of layout.tiles) if (inside(t, x, y)) return t.id;
-    for (const b of layout.buttons) if (inside(b, x, y)) return "btn:" + b.id;
-    const b = layout.beaker; if (inside({ x: b.x - 40, y: b.y - 60, w: b.w + 80, h: b.h + 80 }, x, y)) return "beaker";
-    return null;
+  // ---------------------------------------------------------------- pointer: mouse or hand
+  const ptr = { x: -1e4, y: -1e4, src: "mouse", hover: null, held: null, down: false, sx: 0, sy: 0, orbit: false };
+  let W = 1, H = 1;
+  const ndc = (x, y) => new T.Vector2(x / W * 2 - 1, -(y / H) * 2 + 1);
+  function project(v) { const p = v.clone().project(camera); return [(p.x + 1) / 2 * W, (1 - p.y) / 2 * H, p.z]; }
+  function pick(x, y) {
+    raycaster.setFromCamera(ndc(x, y), camera);
+    const hitPanel = raycaster.intersectObjects(panels.map((p) => p.m))[0];
+    if (hitPanel) return "btn:" + panels.find((p) => p.m === hitPanel.object).id;
+    if (ptr.held) { const [fx, fy] = project(mouth()); if (Math.hypot(x - fx, y - fy) < Math.max(110, H * 0.12)) return "flask";
+      const [bx, by] = project(FL.clone().add(new T.Vector3(0, 1, 0))); return Math.hypot(x - bx, y - by) < H * 0.15 ? "flask" : null; }
+    let best = null, bd = Math.max(46, H * 0.045);
+    for (const j of jars) { if (j.state !== "home") continue; const [jx, jy] = project(j.g.position.clone().add(new T.Vector3(0, 0.45, 0)));
+      const d = Math.hypot(x - jx, y - jy); if (d < bd) { bd = d; best = j.id; } }
+    return best;
   }
-  function press(x, y) { ptr.down = true; ptr.sx = x; ptr.sy = y; const h = hit(x, y); if (h && !h.startsWith("btn:") && h !== "beaker") ptr.held = h; }
+  function toPlane(x, y, depthShift = 0) {
+    raycaster.setFromCamera(ndc(x, y), camera);
+    const n = camera.getWorldDirection(new T.Vector3()).negate();
+    plane.setFromNormalAndCoplanarPoint(n, FL.clone().add(new T.Vector3(0, 1.6, 0)).addScaledVector(n, depthShift));
+    return raycaster.ray.intersectPlane(plane, new T.Vector3()) || FL.clone();
+  }
+  function press(x, y) {
+    ptr.down = true; ptr.sx = x; ptr.sy = y; const h = pick(x, y);
+    const j = jars.find((q) => q.id === h);
+    if (j) { ptr.held = j; j.state = "held"; }
+    else if (!h && ptr.src === "mouse") ptr.orbit = true;
+  }
   function release(x, y) {
-    const h = hit(x, y), moved = Math.hypot(x - ptr.sx, y - ptr.sy) > 8;
-    if (ptr.held) { if (h === "beaker" || (!moved && h === ptr.held)) add(ptr.held); }
-    else if (h && h.startsWith("btn:") && hit(ptr.sx, ptr.sy) === h) button(h.slice(4));
-    ptr.down = false; ptr.held = null;
+    const moved = Math.hypot(x - ptr.sx, y - ptr.sy) > 10;
+    if (ptr.held) {
+      const j = ptr.held, overFlask = pick(x, y) === "flask";   // ask while still holding the jar
+      ptr.held = null;
+      if (overFlask || (!moved && ptr.src === "mouse")) pour(j); else j.state = "fly";
+    } else { const h = pick(x, y); if (h && h.startsWith("btn:") && pick(ptr.sx, ptr.sy) === h) button(h.slice(4)); }
+    ptr.down = false; ptr.orbit = false;
+  }
+  function pour(j) {
+    if (shattered) { toast("Колба разбита! Нажми «НОВАЯ КОЛБА»."); j.state = "fly"; return; }
+    j.state = "pour"; j.t = 0; j.poured = false;
   }
   function button(id) {
-    if (id === "heat") { heat = !heat; if (heat) setTimeout(() => react(null), 600); }
-    else if (id === "spark") { zap = 0.35; burst(beakerTop(), 25, "#cfe9ff", "spark"); react("spark"); }
+    if (id === "heat") { heat = !heat; if (heat) setTimeout(() => react(null), 700); }
+    else if (id === "spark") { zapT = 0.35; spray(addSys, mouth(), 40, new T.Color(0xcfe9ff), "spark"); react("spark"); }
     else if (id === "empty") empty();
-    else if (id === "close") window.ultronLab.hide();
     else if (id === "ask") {
       const q = info && info.eq ? `Объясни простыми словами химическую реакцию ${info.eq}: что происходит и почему.`
-        : `В моей виртуальной колбе: ${contents.map((c) => S[c].f).join(", ") || "пусто"}. Что можно с этим сделать?`;
-      window.ultronLab.hide();
-      if (window.ultronAsk) window.ultronAsk(q);
+        : `В моей виртуальной колбе: ${contents.map((c) => S[c].f).join(", ") || "пусто"}. Что интересного можно с этим сделать?`;
+      window.ultronLab.hide(); if (window.ultronAsk) window.ultronAsk(q);
     }
+    drawPanels();
   }
-  const mapX = (v) => Math.max(0, Math.min(1, (v - 0.12) / 0.76)) * W;
-  const mapY = (v) => Math.max(0, Math.min(1, (v - 0.12) / 0.76)) * H;
-  const smooth = { x: null, y: null, frozen: 0 };
+  function bindMouse(c) {
+    let lx = 0;
+    c.addEventListener("pointermove", (e) => { if (ptr.orbit) { cam.yaw -= (e.clientX - lx) * 0.005; cam.pitch = Math.max(0.05, Math.min(1.1, cam.pitch + e.movementY * 0.004)); }
+      lx = e.clientX; ptr.src = "mouse"; ptr.x = e.clientX; ptr.y = e.clientY; });
+    c.addEventListener("pointerdown", (e) => { lx = e.clientX; ptr.src = "mouse"; ptr.x = e.clientX; ptr.y = e.clientY; c.setPointerCapture(e.pointerId); press(e.clientX, e.clientY); });
+    c.addEventListener("pointerup", (e) => release(e.clientX, e.clientY));
+    c.addEventListener("wheel", (e) => { cam.dist = Math.max(6, Math.min(18, cam.dist + e.deltaY * 0.01)); });
+  }
+
+  // ---------------------------------------------------------------- hands (from the phone camera)
+  let hands = [], lastHand = 0, ws;
+  const HS = [0, 1].map(() => ({ sm: null, pin: false, n: 0, frozen: 0, px: 0, py: 0 }));
+  const mapX = (v) => Math.max(0, Math.min(1, (v - 0.14) / 0.72)) * W;
+  const mapY = (v) => Math.max(0, Math.min(1, (v - 0.14) / 0.72)) * H;
   function onHands(list) {
-    hands = list; if (!list.length) { if (handPinched) { handPinched = false; release(ptr.x, ptr.y); } return; }
-    lastHand = performance.now(); ptr.src = "hand";
-    const lm = list[0].lm, size = Math.hypot(lm[0][0] - lm[9][0], lm[0][1] - lm[9][1]) || 1e-3;
-    const pin = Math.hypot(lm[4][0] - lm[8][0], lm[4][1] - lm[8][1]) / size;
-    const tx = mapX((lm[4][0] + lm[8][0]) / 2), ty = mapY((lm[4][1] + lm[8][1]) / 2);
-    if (smooth.x == null) { smooth.x = tx; smooth.y = ty; }
-    const sp = Math.hypot(tx - smooth.x, ty - smooth.y), a = Math.min(0.85, 0.18 + sp / 260);   // adaptive: steady when still, quick when moving
-    if (performance.now() > smooth.frozen) { smooth.x += (tx - smooth.x) * a; smooth.y += (ty - smooth.y) * a; }
-    ptr.x = smooth.x; ptr.y = smooth.y; ptr.hover = hit(ptr.x, ptr.y);
-    const now = pin < (handPinched ? 0.48 : 0.3);
-    if (now && !handPinched) { handPinched = true; smooth.frozen = performance.now() + 160; press(ptr.x, ptr.y); }
-    else if (!now && handPinched) { handPinched = false; release(ptr.x, ptr.y); }
+    hands = list; const now = performance.now();
+    if (!list.length) { HS.forEach((h) => { h.sm = null; h.n = 0; }); if (HS[0].pin) { HS[0].pin = false; release(ptr.x, ptr.y); } return; }
+    lastHand = now;
+    list.slice(0, 2).forEach((hand, i) => {
+      const lm = hand.lm, h = HS[i];
+      // smooth every joint: steady when the hand is still, quick when it moves
+      if (!h.sm) h.sm = lm.map((p) => p.slice());
+      const move = Math.hypot(lm[9][0] - h.sm[9][0], lm[9][1] - h.sm[9][1]);
+      const a = Math.min(0.9, 0.25 + move * 9);
+      h.sm.forEach((p, k) => { p[0] += (lm[k][0] - p[0]) * a; p[1] += (lm[k][1] - p[1]) * a; p[2] += (lm[k][2] - p[2]) * a; });
+      const size = Math.hypot(lm[0][0] - lm[9][0], lm[0][1] - lm[9][1]) || 1e-3;
+      const pin = Math.hypot(lm[4][0] - lm[8][0], lm[4][1] - lm[8][1], (lm[4][2] - lm[8][2]) * 0.5) / size;
+      const isPin = h.pin ? pin < 0.5 : pin < 0.32;
+      h.n = isPin !== h.pin ? h.n + 1 : 0;
+      const x = mapX((h.sm[4][0] + h.sm[8][0]) / 2), y = mapY((h.sm[4][1] + h.sm[8][1]) / 2);
+      if (i === 0) {
+        ptr.src = "hand";
+        if (now > h.frozen) { ptr.x = x; ptr.y = y; }
+        if (h.n >= 2) {                                  // 2 frames in a row: a real pinch, not a flicker
+          h.pin = isPin; h.n = 0;
+          if (isPin) { h.frozen = now + 140; press(ptr.x, ptr.y); } else release(ptr.x, ptr.y);
+        }
+      } else {
+        if (h.n >= 2) { h.pin = isPin; h.n = 0; }
+        if (h.pin) cam.yaw -= (x - h.px) * 0.006;       // second hand pinched = turn the view
+      }
+      h.px = x; h.py = y;
+    });
+    if (list.length < 2) { HS[1].sm = null; HS[1].pin = false; }
+  }
+  const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+  function buildHands() {
+    handG = [0, 1].map(() => {
+      const g = new T.Group(), joints = [];
+      for (let i = 0; i < 21; i++) { const m = new T.Mesh(new T.SphereGeometry(i === 4 || i === 8 ? 0.07 : 0.045, 12, 8), new T.MeshBasicMaterial({ color: 0xffffff }));
+        g.add(m); joints.push(m); }
+      const lines = new T.LineSegments(new T.BufferGeometry().setAttribute("position", new T.BufferAttribute(new Float32Array(BONES.length * 6), 3)),
+        new T.LineBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.9 }));
+      lines.frustumCulled = false; g.add(lines);
+      const cursor = new T.Mesh(new T.TorusGeometry(0.16, 0.025, 8, 32), new T.MeshBasicMaterial({ color: 0xff3b3b }));
+      g.add(cursor); g.visible = false; scene.add(g);
+      return { g, joints, lines, cursor };
+    });
+  }
+  function updateHands() {
+    const live = performance.now() - lastHand < 500;
+    handG.forEach((v, i) => {
+      const h = HS[i]; v.g.visible = live && !!h.sm;
+      if (!v.g.visible) return;
+      const P = h.sm.map((p) => toPlane(mapX(p[0]), mapY(p[1]), 1.2 + -p[2] * 4));
+      P.forEach((p, k) => v.joints[k].position.copy(p));
+      const pos = v.lines.geometry.attributes.position;
+      BONES.forEach(([a, b], k) => { pos.setXYZ(k * 2, P[a].x, P[a].y, P[a].z); pos.setXYZ(k * 2 + 1, P[b].x, P[b].y, P[b].z); });
+      pos.needsUpdate = true;
+      v.cursor.position.copy(P[4].clone().add(P[8]).multiplyScalar(0.5)); v.cursor.lookAt(camera.position);
+      v.cursor.scale.setScalar(h.pin ? 0.6 : 1); v.cursor.material.color.set(h.pin ? 0xffffff : 0xff3b3b);
+    });
+    $("labHand").textContent = !live ? "✋ рука не видна" : HS[0].pin ? (ptr.held ? "● ДЕРЖУ " + S[ptr.held.id].f : "● ЩИПОК") : "○ РУКА ВИДНА";
+    $("labHand").classList.toggle("on", live);
   }
   function connect() {
     if (ws && ws.readyState <= 1) return;
@@ -456,30 +516,130 @@
     ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === "hands" && open && (m.mode === "scene" || !m.hands.length)) onHands(m.hands); };
     ws.onclose = () => { if (open) setTimeout(connect, 1500); };
   }
+
+  // ---------------------------------------------------------------- frame loop
   function frame(t) {
     if (!open) return;
     const dt = Math.min(0.05, (t - last) / 1000 || 0.016); last = t;
-    doLayout(); step(dt); draw();
+    const time = t / 1000;
+    ptr.hover = pick(ptr.x, ptr.y);
+    for (const j of jars) { const hot = ptr.hover === j.id && !ptr.held;
+      if (hot !== j.hot) { j.hot = hot; j.halo.visible = hot; j.label.material.map = labelTex(S[j.id], hot); } }
+    let panelsDirty = false;
+    for (const p of panels) { const hot = ptr.hover === "btn:" + p.id; if (hot !== p.hot) { p.hot = hot; panelsDirty = true; } }
+    if (panelsDirty) drawPanels();
+    glass.material.emissive.set(ptr.held && ptr.hover === "flask" ? 0x661010 : 0x000000);
+    for (const j of jars) {
+      const s = j.hot ? 1.15 : 1; j.g.scale.lerp(new T.Vector3(s, s, s), 0.2);
+      if (j.state === "held") { const target = toPlane(ptr.x, ptr.y, 0.8).add(new T.Vector3(0, -0.35, 0)); j.g.position.lerp(target, 0.35); j.g.rotation.z = Math.sin(time * 3) * 0.05; }
+      else if (j.state === "fly") { j.g.position.lerp(j.home, 0.12); j.g.rotation.z *= 0.85; if (j.g.position.distanceTo(j.home) < 0.02) { j.g.position.copy(j.home); j.g.rotation.z = 0; j.state = "home"; } }
+      else if (j.state === "pour") {
+        j.t += dt; const over = FL.clone().add(new T.Vector3(0.75, 3.05, 0));
+        if (j.t < 0.45) { j.g.position.lerp(over, 0.2); j.g.rotation.z += (1.9 - j.g.rotation.z) * 0.15; }
+        else if (j.t < 1.25) {
+          j.g.rotation.z += (2.1 - j.g.rotation.z) * 0.2;
+          const m = j.g.localToWorld(new T.Vector3(0, 0.66, 0)); m.tx = FL.x;
+          const col = new T.Color(S[j.id].c);
+          if (S[j.id].st === "g") { if (Math.random() < 0.5) spray(addSys, m, 2, col, "flame"); }
+          else spray(S[j.id].st === "l" ? addSys : normSys, m, 4, col, "stream");
+          if (!j.poured && j.t > 0.8) { j.poured = true; add(j.id); }
+        } else { j.state = "fly"; }
+      }
+    }
+    if (bubbleT > 0 && levelShown > 0.02) { bubbleT -= dt;
+      for (let i = 0; i < bubbleRate * dt * 6; i++) { const a = Math.random() * 7, r = Math.random() * 0.8;
+        normSys.list.push({ x: FL.x + Math.cos(a) * r, y: FL.y + 0.1, z: FL.z + Math.sin(a) * r, vx: 0, vy: 0.8 + Math.random() * 1.4, vz: 0,
+          c: new T.Color(0xffffff), life: 1, decay: 0.2, kind: "bubble", size: 0.06 + Math.random() * 0.08 }); } }
+    if (heat && levelShown > 0.02 && Math.random() < 0.5) { const a = Math.random() * 7, r = Math.random() * 0.7;
+      normSys.list.push({ x: FL.x + Math.cos(a) * r, y: FL.y + 0.1, z: FL.z + Math.sin(a) * r, vx: 0, vy: 0.6 + Math.random(), vz: 0, c: new T.Color(0xffffff), life: 1, decay: 0.3, kind: "bubble", size: 0.05 }); }
+    if (foamT > 0) { foamT -= dt; const m = mouth();
+      for (let i = 0; i < 10; i++) normSys.list.push({ x: m.x + (Math.random() - 0.5) * 0.5, y: m.y, z: m.z + (Math.random() - 0.5) * 0.5,
+        vx: (Math.random() - 0.5) * 2.4, vy: 1 + Math.random() * 2.5, vz: (Math.random() - 0.5) * 2.4, g: 4, c: foamColor || new T.Color(0xffffff),
+        life: 1, decay: 0.2, kind: "foam", size: 0.25 + Math.random() * 0.3 }); }
+    temp += ((heat ? 95 : 22) - temp) * Math.min(1, dt * (heat ? 0.25 : 0.12));
+    if (liquidTgt) { liquidCol.lerp(liquidTgt, Math.min(1, dt * 1.6)); liquidMat.color.copy(liquidCol); liquidMat.emissive.copy(liquidCol).multiplyScalar(0.22 + (glowT > 0 ? 0.4 : 0)); }
+    if (Math.abs(levelShown - level) > 0.005) { levelShown += (level - levelShown) * Math.min(1, dt * 3); setLevelGeometry(levelShown); }
+    else if (level === 0 && liquid.visible) { levelShown = 0; setLevelGeometry(0); }
+    gasGlow.position.set(FL.x, liqTop() + 0.6 + Math.sin(time * 1.5) * 0.08, FL.z); gasGlow.material.opacity = 0.35 + Math.sin(time * 3) * 0.1;
+    flame.visible = heat; if (heat) flame.scale.set(1, 0.85 + Math.sin(time * 30) * 0.12 + Math.random() * 0.08, 1);
+    glowT = Math.max(0, glowT - dt);
+    if (glowT > 0) { flaskLight.color.set(glowColor); flaskLight.intensity = 25 * Math.min(1, glowT) * (0.8 + Math.random() * 0.4); }
+    else { flaskLight.color.set(0x4f7dff); flaskLight.intensity = heat ? 4 : 0; }
+    zapT = Math.max(0, zapT - dt); zapLine.visible = zapT > 0;
+    if (zapT > 0) { const pos = zapLine.geometry.attributes.position, a = mouth().add(new T.Vector3(-0.6, 0.4, 0));
+      for (let i = 0; i < 10; i++) pos.setXYZ(i, a.x + i * 0.12, a.y - i * 0.05 + (Math.random() - 0.5) * 0.25, a.z + (Math.random() - 0.5) * 0.2); pos.needsUpdate = true; }
+    for (const r of rings.slice()) { r.life -= dt * 1.4; r.m.scale.multiplyScalar(1 + r.speed * dt); r.m.material.opacity = Math.max(0, r.life);
+      if (r.life <= 0) { scene.remove(r.m); rings.splice(rings.indexOf(r), 1); } }
+    for (const s of shards) { if (s.m.position.y > -1.55) { s.v.y -= 12 * dt; s.m.position.addScaledVector(s.v, dt); s.m.rotation.x += s.spin * dt; s.m.rotation.y += s.spin * dt; }
+      else { s.m.position.y = -1.55; s.v.set(0, 0, 0); } }
+    updateSys(addSys, dt); updateSys(normSys, dt);
+    flashA *= Math.pow(0.01, dt); $("labFlash").style.opacity = Math.min(1, flashA);
+    cam.shake *= Math.pow(0.03, dt);
+    const c = cam.target, cp = Math.cos(cam.pitch);
+    camera.position.set(c.x + Math.sin(cam.yaw) * cp * cam.dist, c.y + Math.sin(cam.pitch) * cam.dist, c.z + Math.cos(cam.yaw) * cp * cam.dist);
+    if (cam.shake > 0.005) camera.position.add(new T.Vector3((Math.random() - 0.5) * cam.shake, (Math.random() - 0.5) * cam.shake, 0));
+    camera.lookAt(c);
+    updateHands();
+    if ((frame.n = (frame.n || 0) + 1) % 12 === 0) updateReadout();
+    renderer.render(scene, camera);
     raf = requestAnimationFrame(frame);
   }
-  function resize() {
-    if (!cv) return;
-    W = innerWidth; H = innerHeight; const dpr = Math.min(devicePixelRatio || 1, 2);
-    cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
+
+  // ---------------------------------------------------------------- HTML overlays
+  function updateReadout() {
+    const ph = phOf();
+    $("labRead").innerHTML = `T <b>${Math.round(temp)}°C</b> · pH <b>${ph == null ? "—" : ph}</b> · ${contents.length}/6` +
+      (contents.length ? " · " + contents.map((id) => `<span style="color:${S[id].c}">${S[id].f}</span>`).join(" ") : "");
   }
-  function init() {
-    if (cv) return;
-    cv = document.getElementById("labCanvas"); g = cv.getContext("2d");
-    resize(); addEventListener("resize", resize);
-    cv.addEventListener("pointermove", (e) => { ptr.src = "mouse"; ptr.x = e.clientX; ptr.y = e.clientY; ptr.hover = hit(ptr.x, ptr.y); });
-    cv.addEventListener("pointerdown", (e) => { ptr.src = "mouse"; press(e.clientX, e.clientY); });
-    cv.addEventListener("pointerup", (e) => release(e.clientX, e.clientY));
+  function renderInfo() {
+    const el = $("labInfo");
+    if (!info) el.innerHTML = `<h3>РЕАКЦИЯ</h3><p class="dim">Перенеси вещества в колбу. Некоторым реакциям нужен 🔥 нагрев или ⚡ искра.<br><br>Попробуй: <b>Na + H₂O</b>, <b>сода + уксус</b>, <b>H₂O₂ + KI</b>, <b>Pb(NO₃)₂ + KI</b>, <b>Al + Fe₂O₃ + 🔥</b>, <b>Cs + H₂O</b>.</p>`;
+    else el.innerHTML = `<h3>РЕАКЦИЯ</h3>${info.eq ? `<div class="eq">${info.eq}</div>` : ""}<p>${info.t}</p><div class="tags">${(info.tags || []).map((t) => `<span>${t}</span>`).join("")}</div>`;
+    if (history.length) el.innerHTML += `<h3>ЖУРНАЛ</h3>` + history.map((h) => `<div class="hist">${h}</div>`).join("");
+    el.innerHTML += `<p class="warn">Виртуальная лаборатория для учёбы. Не повторяй опыты с настоящими веществами без учителя и защиты.</p>`;
+  }
+  function resize() {
+    if (!renderer) return;
+    W = innerWidth; H = innerHeight; renderer.setSize(W, H); camera.aspect = W / H;
+    // keep ~74 degrees visible side to side, so the whole lab fits in wide AND tall windows
+    camera.fov = Math.min(80, 2 * Math.atan(Math.tan((74 * Math.PI / 180) / 2) / camera.aspect) * 180 / Math.PI);
+    camera.updateProjectionMatrix();
+  }
+  async function init() {
+    if (T) return true;
+    try { T = await import(`http://${LINK}/web/three.module.js`); }
+    catch (e) { $("labMsg").textContent = "3D-движок ещё не готов: нажми 📱 LINK один раз (скачаются файлы) и открой лабораторию снова."; return false; }
+    $("labMsg").textContent = "";
+    renderer = new T.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.toneMapping = T.ACESFilmicToneMapping;
+    $("labStage").appendChild(renderer.domElement);
+    scene = new T.Scene(); scene.background = new T.Color(0x05060a); scene.fog = new T.Fog(0x05060a, 14, 30);
+    camera = new T.PerspectiveCamera(48, 1, 0.1, 100); raycaster = new T.Raycaster(); plane = new T.Plane();
+    cam.target = new T.Vector3(0, 1.2, 0.6);
+    scene.add(new T.HemisphereLight(0x9aaabb, 0x120606, 0.9));
+    const key = new T.DirectionalLight(0xffffff, 1.6); key.position.set(4, 9, 7); scene.add(key);
+    const red = new T.PointLight(0xff2a2a, 40, 25); red.position.set(-6, 5, -2); scene.add(red);
+    const blue = new T.PointLight(0x4fa8ff, 18, 25); blue.position.set(6, 3, 5); scene.add(blue);
+    buildFlask(); buildRoom(); buildShelves(); buildPanels(); buildHands();
+    addSys = makeSys(7000, true); normSys = makeSys(5000, false);
+    zapLine = new T.Line(new T.BufferGeometry().setAttribute("position", new T.BufferAttribute(new Float32Array(30), 3)),
+      new T.LineBasicMaterial({ color: 0xcfe9ff })); zapLine.visible = false; zapLine.frustumCulled = false; scene.add(zapLine);
+    resize(); addEventListener("resize", resize); bindMouse(renderer.domElement);
+    renderInfo(); updateReadout();
+    return true;
   }
 
   window.ultronLab = {
-    show() { document.getElementById("lab").classList.remove("hidden"); init(); doLayout(); open = true; connect(); cancelAnimationFrame(raf); last = performance.now(); raf = requestAnimationFrame(frame); },
-    hide() { open = false; document.getElementById("lab").classList.add("hidden"); cancelAnimationFrame(raf); ptr.held = null; },
-    add, button, contents: () => contents.slice(), info: () => info, layout: () => ({ ...layout, W, H }), feedHands: (h) => onHands(h),
+    async show() {
+      $("lab").classList.remove("hidden");
+      if (!(await init())) return;
+      open = true; resize(); connect(); cancelAnimationFrame(raf); last = performance.now(); raf = requestAnimationFrame(frame);
+    },
+    hide() { open = false; $("lab").classList.add("hidden"); cancelAnimationFrame(raf); if (ptr.held) { ptr.held.state = "fly"; ptr.held = null; } },
+    add, button, contents: () => contents.slice(), info: () => info, feedHands: (h) => onHands(h),
+    screenOf: (id) => { const j = jars.find((q) => q.id === id); return j ? project(j.g.position.clone().add(new T.Vector3(0, 0.45, 0))).slice(0, 2) : null; },
+    flaskScreen: () => project(mouth()).slice(0, 2), size: () => [W, H], ptr: () => ({ x: ptr.x, y: ptr.y, hover: ptr.hover, held: ptr.held && ptr.held.id, pin: HS[0].pin }),
   };
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) window.ultronLab.hide(); });
+  $("labClose").onclick = () => window.ultronLab.hide();
 })();
