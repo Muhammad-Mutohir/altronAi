@@ -450,4 +450,15 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:  # show the reason instead of silently doing nothing
+        import ctypes
+        import traceback
+        traceback.print_exc()
+        hint = ""
+        if "WebView2" in str(e) or "webview" in type(e).__module__:
+            hint = ("\n\nInstall Microsoft Edge WebView2 Runtime:\n"
+                    "https://developer.microsoft.com/microsoft-edge/webview2/")
+        ctypes.windll.user32.MessageBoxW(None, f"Ultron could not start:\n\n{type(e).__name__}: {e}{hint}"
+                                         f"\n\nDetails: {APP_DIR / 'ultron.log'}", "ULTRON", 0x10)
