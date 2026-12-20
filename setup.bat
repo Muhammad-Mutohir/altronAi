@@ -9,9 +9,23 @@ echo.
 call :find_python
 if defined PY goto have_python
 
-echo Python 3.12 was not found. Installing it with winget...
+echo Python 3.12 was not found. Downloading it from python.org (27 MB)...
+echo Python 3.12 ne naiden. Skachivayu s python.org...
+set "PYSETUP=%TEMP%\python-3.12.10-amd64.exe"
+set "PYURL=https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
+curl.exe -L --fail -o "%PYSETUP%" "%PYURL%"
+if not exist "%PYSETUP%" powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -Uri '%PYURL%' -OutFile '%PYSETUP%'"
+if not exist "%PYSETUP%" goto try_winget
+echo Installing Python (1-2 minutes, no admin rights needed)...
+"%PYSETUP%" /quiet InstallAllUsers=0 PrependPath=1 Include_test=0 Include_doc=0 Include_launcher=1 InstallLauncherAllUsers=0
+del "%PYSETUP%" >nul 2>&1
+call :find_python
+if defined PY goto have_python
+
+:try_winget
 where winget >nul 2>&1
-if errorlevel 1 goto no_winget
+if errorlevel 1 goto no_python
+echo Trying winget...
 winget install -e --id Python.Python.3.12 --scope user --accept-package-agreements --accept-source-agreements
 call :find_python
 if defined PY goto have_python
@@ -45,21 +59,26 @@ for %%P in (
   "%ProgramFiles(x86)%\Python312\python.exe"
 ) do if not defined PY if exist "%%~P" set "PY=%%~P"
 if defined PY exit /b 0
-for %%L in ("%SystemRoot%\py.exe" "%LOCALAPPDATA%\Programs\Python\Launcher\py.exe") do (
-  if not defined PY if exist "%%~L" (
+for %%L in ("%SystemRoot%\py.exe" "%LOCALAPPDATA%\Programs\Python\Launcher\py.exe" "py.exe") do (
+  if not defined PY (
     for /f "delims=" %%E in ('"%%~L" -3.12 -c "import sys;print(sys.executable)" 2^>nul') do set "PY=%%E"
   )
 )
 exit /b 0
 
-:no_winget
-echo.
-echo winget is not available on this PC.
 :no_python
 echo.
-echo Could not find or install Python 3.12.
-echo Install it by hand: https://www.python.org/downloads/release/python-3128/
-echo (tick "Add python.exe to PATH"), then run setup.bat again.
+echo ==================================================
+echo  Could not install Python automatically.
+echo  Ne udalos ustanovit Python avtomaticheski.
+echo.
+echo  1. Open / Otkroy:
+echo     https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe
+echo  2. Run it, tick "Add python.exe to PATH", click "Install Now".
+echo     Zapusti, postav galochku "Add python.exe to PATH", nazhmi "Install Now".
+echo  3. Run Start-Ultron.bat again / Snova zapusti Start-Ultron.bat
+echo ==================================================
+start "" "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
 pause
 exit /b 1
 
