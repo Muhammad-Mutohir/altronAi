@@ -23,6 +23,12 @@ API = "https://openrouter.ai/api/v1"
 PREFERRED = ["z-ai/glm-5.3:free", "~z-ai/glm-latest:free", "nvidia/nemotron-3-ultra-550b-a55b:free",
              "google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free",
              "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-26b-a4b-it:free"]
+# Used when the live list cannot be read (some networks/countries get 403 on /models).
+FALLBACK = [{"id": "z-ai/glm-5.3:free", "vision": False}, {"id": "nvidia/nemotron-3-ultra-550b-a55b:free", "vision": False},
+            {"id": "google/gemma-4-31b-it:free", "vision": True}, {"id": "nvidia/nemotron-3.5-super-vl:free", "vision": True},
+            {"id": "nvidia/nemotron-3.5-lightning:free", "vision": False}, {"id": "google/gemma-4-26b-a4b-it:free", "vision": True}]
+HEADERS = {"User-Agent": "UltronAssistant/1.0", "HTTP-Referer": "https://github.com/Muhammad-Mutohir/altronAi",
+           "X-Title": "Ultron Assistant"}
 TIMEOUT = {"low": 60, "medium": 90, "high": 150}
 RETRY_NEXT = {404, 408, 429, 500, 502, 503, 504}
 _cache = {"t": 0.0, "models": []}
@@ -34,8 +40,16 @@ def free_models() -> list[dict]:
     with _cache_lock:
         if _cache["models"] and time.time() - _cache["t"] < 3600:
             return _cache["models"]
-        r = requests.get(f"{API}/models", timeout=30)
-        r.raise_for_status()
+        key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+        try:
+            r = requests.get(f"{API}/models", timeout=30,
+                             headers={**HEADERS, **({"Authorization": f"Bearer {key}"} if key else {})})
+            r.raise_for_status()
+        except requests.exceptions.ProxyError:
+            raise
+        except Exception as e:
+            print("openrouter: model list not available, using the built-in list:", e)
+            return [dict(m, ctx=0) for m in FALLBACK]
         out = []
         for m in r.json().get("data", []):
             if not m.get("id", "").endswith(":free") or "tools" not in (m.get("supported_parameters") or []):
@@ -141,6 +155,10 @@ class OpenRouterBrain(Brain):
             elif e.code == 429:
                 self.ui.error("Free OpenRouter limit reached for now (free models have a daily limit). "
                               "Try again later.")
+            elif e.code == 403:
+                self.ui.error("OpenRouter refuses requests from this internet connection (403 — usually the country "
+                              "is blocked). Put your VPN app's address into ⚙ SETTINGS → 'Proxy / VPN port' "
+                              "(for example http://127.0.0.1:10809), or turn the VPN on for the whole PC.")
             elif e.code == 402:
                 self.ui.error("OpenRouter says this model needs credit. Leave 'OpenRouter model' empty in "
                               "SETTINGS so Ultron picks a free one.")
@@ -187,7 +205,7 @@ class OpenRouterBrain(Brain):
                     "tools": _tool_specs(), "tool_choice": "auto"}
             try:
                 r = self._http.post(f"{API}/chat/completions", json=body, timeout=TIMEOUT.get(effort, 60),
-                                    headers={"Authorization": f"Bearer {key}", "X-Title": "Ultron Assistant"})
+                                    headers={**HEADERS, "Authorization": f"Bearer {key}"})
             except requests.exceptions.Timeout as e:
                 print(f"openrouter {model}: timeout, trying next model")
                 last = e
@@ -204,7 +222,7 @@ class OpenRouterBrain(Brain):
                 text = (err or {}).get("message") if isinstance(err, dict) else r.text[:300]
                 if code == 401:
                     raise _ApiError(code, text or "")
-                if code in RETRY_NEXT or code in (400, 402):
+                if code in RETRY_NEXT or code in (400, 402, 403):
                     print(f"openrouter {model}: {code} {str(text)[:120]}, trying next model")
                     last = _ApiError(code, text or "")
                     continue
